@@ -92,7 +92,7 @@ When `/api/lookup` is not available, the client automatically queries HTTPS IP g
 - **Design & Inspiration**:
   - Map marker silhouette originally inspired by Kelly Walker on [The Noun Project](https://thenounproject.com/).
   - JSON key accent color is 紅 (*kurenai*, `#CB1B45`) from [Nippon Colors](https://nipponcolors.com/#kurenai).
-  - Original 2013 layout inspired by [@liliff](https://github.com/liliff).
+  - Original 2013 layout inspired by [@lae](https://github.com/lae) ([Mastodon](https://kirakiratter.com/@lae), formerly `@sleepingkyoto`).
 
 ## License
 
