@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="pin" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="60%" stop-color="#039dfc" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+  <!-- Airy transparent-background map pin mark -->
+  <ellipse cx="32" cy="56" rx="11" ry="3.2" fill="#039dfc" fill-opacity="0.22" />
+  <path
+    fill="url(#pin)"
+    d="M32 6C20.4 6 11 15.5 11 26.8C11 42.2 31.5 56.8 32 57C32.5 56.8 53 42.2 53 26.8C53 15.5 43.6 6 32 6ZM32 35.8A9 9 0 1 1 32 17.8A9 9 0 0 1 32 35.8Z"
+  />
+</svg>

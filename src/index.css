@@ -1,0 +1,134 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-kurenai: #cb1b45;
+  --color-kurenai-dark: #a81538;
+  --color-accent: #039dfc;
+  --color-accent-hover: #0284d6;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+@keyframes pin-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.85);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(3px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pin-pulse {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+.ip-marker-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 46px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.ip-marker-pulse {
+  position: absolute;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: rgba(3, 157, 252, 0.38);
+  animation: pin-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.ip-marker-pin {
+  position: relative;
+  z-index: 2;
+  width: 38px;
+  height: 38px;
+  margin-bottom: 4px;
+  filter: drop-shadow(0 6px 10px rgba(15, 23, 42, 0.28));
+  animation: pin-drop 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  background: rgba(255, 255, 255, 0.65) !important;
+  backdrop-filter: blur(8px);
+}
+
+.dark .maplibregl-ctrl-attrib {
+  background: rgba(15, 23, 42, 0.65) !important;
+  color: rgba(226, 232, 240, 0.75) !important;
+}
+
+.dark .maplibregl-ctrl-attrib a {
+  color: rgba(226, 232, 240, 0.85) !important;
+}
+
+.dark .maplibregl-ctrl-group {
+  background: rgba(15, 23, 42, 0.85) !important;
+  border: 1px solid rgba(51, 65, 85, 0.8) !important;
+}
+
+.dark .maplibregl-ctrl-group button + button {
+  border-top-color: rgba(51, 65, 85, 0.8) !important;
+}
+
+.dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(0.9);
+}
+
+/* On phones, native pinch-to-zoom is used and bottom controls would sit behind the sheet */
+@media (max-width: 767px) {
+  .maplibregl-ctrl-group {
+    display: none !important;
+  }
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.6);
+}
