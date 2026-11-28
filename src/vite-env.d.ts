@@ -1,3 +1,11 @@
 /// <reference types="vite/client" />
 
-declare const __STATIC_BUILD__: boolean;
+import type { IpLookupResult } from './lib/types';
+
+declare global {
+  const __STATIC_BUILD__: boolean;
+
+  interface Window {
+    __INITIAL_LOOKUP__?: IpLookupResult;
+  }
+}

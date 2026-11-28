@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Code2,
@@ -13,7 +13,6 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { MapCanvas } from './components/MapCanvas';
 import { JsonView } from './components/JsonView';
 import { DetailsView } from './components/DetailsView';
 import { DnsLeakView } from './components/DnsLeakView';
@@ -26,6 +25,8 @@ import {
 import { lookupIp, sameIp, sanitizeInput } from './lib/lookup';
 import type { MapTheme } from './lib/mapStyle';
 import type { IpLookupResult } from './lib/types';
+
+const MapCanvas = lazy(() => import('./components/MapCanvas'));
 
 type ViewMode = 'json' | 'details' | 'dns';
 type SheetDetent = 'collapsed' | 'half' | 'expanded';
@@ -66,14 +67,23 @@ function buildTargetUrl(target: string): string {
   return target ? `/${encodeURIComponent(target)}` : '/';
 }
 
+function consumeInitialBootstrap(): IpLookupResult | null {
+  if (typeof window === 'undefined' || !window.__INITIAL_LOOKUP__) return null;
+  if (getTargetFromLocation()) return null;
+  const data = window.__INITIAL_LOOKUP__;
+  delete window.__INITIAL_LOOKUP__;
+  return data;
+}
+
 export default function App() {
+  const [initialBootstrap] = useState<IpLookupResult | null>(consumeInitialBootstrap);
   const [theme, setTheme] = useState<MapTheme>(getInitialTheme);
   const [viewMode, setViewMode] = useState<ViewMode>('details');
   const [sheetDetent, setSheetDetent] = useState<SheetDetent>('half');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [inputValue, setInputValue] = useState('');
-  const [result, setResult] = useState<IpLookupResult | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<IpLookupResult | null>(initialBootstrap);
+  const [loading, setLoading] = useState(!initialBootstrap);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<'copy' | 'link' | null>(null);
   const [recenterSignal, setRecenterSignal] = useState(0);
@@ -82,7 +92,9 @@ export default function App() {
   const [sheetHeight, setSheetHeight] = useState(0);
   const [dualStack, setDualStack] = useState<DualStackIps | null>(null);
   const [dualStackLoading, setDualStackLoading] = useState(true);
-  const [selfCountry, setSelfCountry] = useState<string | null>(null);
+  const [selfCountry, setSelfCountry] = useState<string | null>(
+    initialBootstrap?.country ?? null,
+  );
   const [dnsReport, setDnsReport] = useState<DnsLeakReport | null>(null);
   const [dnsTesting, setDnsTesting] = useState(false);
   const [dnsError, setDnsError] = useState<string | null>(null);
@@ -155,18 +167,23 @@ export default function App() {
     [],
   );
 
-  // Detect visitor's IPv4 and IPv6 addresses in parallel once on mount
+  // Defer dual-stack ipify probes slightly so map tiles get full mobile bandwidth priority on load
   useEffect(() => {
     const controller = new AbortController();
     setDualStackLoading(true);
-    void detectDualStackIps(controller.signal)
-      .then((ips) => {
-        if (!controller.signal.aborted) setDualStack(ips);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setDualStackLoading(false);
-      });
-    return () => controller.abort();
+    const timer = window.setTimeout(() => {
+      void detectDualStackIps(controller.signal)
+        .then((ips) => {
+          if (!controller.signal.aborted) setDualStack(ips);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setDualStackLoading(false);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, []);
 
   const triggerDnsLeakTest = useCallback(async () => {
@@ -199,12 +216,21 @@ export default function App() {
         sameIp(result.ip, dualStack?.ipv6)),
   );
 
-  // Auto-run DNS leak test when viewing My IP in Details or opening the standalone DNS tab
+  // Run DNS leak test immediately when user opens the standalone DNS Leak tab,
+  // or after a short yield on initial My IP load so map tiles aren't competing with 6 TLS handshakes
   useEffect(() => {
     const needsDns = viewMode === 'dns' || (viewMode === 'details' && isOwnIp);
-    if (needsDns && !dnsReport && !dnsTesting && !dnsError) {
+    if (!needsDns || dnsReport || dnsTesting || dnsError) return;
+
+    if (viewMode === 'dns') {
       void triggerDnsLeakTest();
+      return;
     }
+
+    const timer = window.setTimeout(() => {
+      void triggerDnsLeakTest();
+    }, 650);
+    return () => window.clearTimeout(timer);
   }, [viewMode, isOwnIp, dnsReport, dnsTesting, dnsError, triggerDnsLeakTest]);
 
   // If returning to My IP while on the standalone DNS tab, fold into Details (which includes DNS)
@@ -219,11 +245,15 @@ export default function App() {
     return () => dnsAbortRef.current?.abort();
   }, []);
 
-  // Initial load and browser back/forward navigation
+  // Initial load (skip fetch if Worker already inlined request.cf bootstrap) and browser back/forward
   useEffect(() => {
     const initialTarget = getTargetFromLocation();
-    if (initialTarget) setInputValue(initialTarget);
-    void performLookup(initialTarget, false);
+    if (initialTarget) {
+      setInputValue(initialTarget);
+      void performLookup(initialTarget, false);
+    } else if (!initialBootstrap) {
+      void performLookup('', false);
+    }
 
     const onPopState = () => {
       const target = getTargetFromLocation();
@@ -235,7 +265,7 @@ export default function App() {
       window.removeEventListener('popstate', onPopState);
       abortRef.current?.abort();
     };
-  }, [performLookup]);
+  }, [performLookup, initialBootstrap]);
 
   // Focus the mobile search input cleanly when opened
   useEffect(() => {
@@ -427,15 +457,24 @@ export default function App() {
 
   return (
     <div className="relative h-dvh w-screen overflow-hidden select-none">
-      {/* Full-bleed vector map */}
-      <MapCanvas
-        latitude={result?.latitude ?? null}
-        longitude={result?.longitude ?? null}
-        theme={theme}
-        recenterSignal={recenterSignal}
-        mobileBottomInset={sheetHeight}
-        isDraggingSheet={isDraggingSheet}
-      />
+      {/* Full-bleed vector map (code-split so the IP details card renders immediately) */}
+      <Suspense
+        fallback={
+          <div
+            className="fixed inset-0 h-full w-full bg-[#f4f5f4] dark:bg-[#0f141c]"
+            aria-hidden="true"
+          />
+        }
+      >
+        <MapCanvas
+          latitude={result?.latitude ?? null}
+          longitude={result?.longitude ?? null}
+          theme={theme}
+          recenterSignal={recenterSignal}
+          mobileBottomInset={sheetHeight}
+          isDraggingSheet={isDraggingSheet}
+        />
+      </Suspense>
 
       {/* Top floating bar */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4">

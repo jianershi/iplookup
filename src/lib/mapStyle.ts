@@ -4,6 +4,8 @@ export type MapTheme = 'light' | 'dark';
 
 const LIGHT_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const DARK_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
+const STYLE_CACHE_PREFIX = 'iplookup_mapstyle_v1_';
+const STYLE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const cachedStyles: Partial<Record<MapTheme, StyleSpecification>> = {};
 
@@ -54,29 +56,74 @@ function customizeDarkStyle(style: StyleSpecification): StyleSpecification {
   return style;
 }
 
-/**
- * Loads and caches OpenFreeMap vector styles for both light and dark themes.
- * Always returns a fresh cloned StyleSpecification object when fetch succeeds
- * so switching themes works reliably across desktop and iOS Safari WebGL.
- */
-export async function getMapStyle(
+function readCachedStyleFromStorage(
   theme: MapTheme,
-): Promise<StyleSpecification | string> {
-  const cached = cachedStyles[theme];
-  if (cached) {
-    return structuredClone(cached);
+): { style: StyleSpecification; fresh: boolean } | null {
+  try {
+    const raw = localStorage.getItem(`${STYLE_CACHE_PREFIX}${theme}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; style?: StyleSpecification };
+    if (!parsed?.style || typeof parsed.savedAt !== 'number') return null;
+    return {
+      style: parsed.style,
+      fresh: Date.now() - parsed.savedAt < STYLE_CACHE_TTL_MS,
+    };
+  } catch {
+    return null;
   }
+}
 
+function writeCachedStyleToStorage(theme: MapTheme, style: StyleSpecification): void {
+  try {
+    localStorage.setItem(
+      `${STYLE_CACHE_PREFIX}${theme}`,
+      JSON.stringify({ savedAt: Date.now(), style }),
+    );
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+}
+
+async function fetchAndCacheStyle(theme: MapTheme): Promise<StyleSpecification | null> {
   const url = theme === 'dark' ? DARK_STYLE_URL : LIGHT_STYLE_URL;
   try {
     const res = await fetch(url);
-    if (!res.ok) return url;
+    if (!res.ok) return null;
     const raw = (await res.json()) as StyleSpecification;
     const styled =
       theme === 'dark' ? customizeDarkStyle(raw) : customizeLightStyle(raw);
     cachedStyles[theme] = styled;
-    return structuredClone(styled);
+    writeCachedStyleToStorage(theme, styled);
+    return styled;
   } catch {
-    return url;
+    return null;
   }
+}
+
+/**
+ * Loads and caches OpenFreeMap vector styles for both light and dark themes.
+ * Uses localStorage stale-while-revalidate so repeat visits resolve in 0ms.
+ */
+export async function getMapStyle(
+  theme: MapTheme,
+): Promise<StyleSpecification | string> {
+  const inMemory = cachedStyles[theme];
+  if (inMemory) {
+    return structuredClone(inMemory);
+  }
+
+  const stored = readCachedStyleFromStorage(theme);
+  if (stored) {
+    cachedStyles[theme] = stored.style;
+    if (!stored.fresh) {
+      void fetchAndCacheStyle(theme);
+    }
+    return structuredClone(stored.style);
+  }
+
+  const fetched = await fetchAndCacheStyle(theme);
+  if (fetched) {
+    return structuredClone(fetched);
+  }
+  return theme === 'dark' ? DARK_STYLE_URL : LIGHT_STYLE_URL;
 }

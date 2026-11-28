@@ -6,6 +6,7 @@ import {
   NavigationControl,
   setWorkerUrl,
 } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { getMapStyle, type MapTheme } from '../lib/mapStyle';
 
@@ -69,6 +70,7 @@ export function MapCanvas({
   });
   const mobileInsetRef = useRef(mobileBottomInset);
   const flyingToFocusRef = useRef(false);
+  const hasPositionedInitialRef = useRef(false);
 
   latestThemeRef.current = theme;
   latestCoordsRef.current = { lat: latitude, lon: longitude };
@@ -104,13 +106,14 @@ export function MapCanvas({
     markerRef.current = marker;
 
     const padding = getCameraPadding();
+    hasPositionedInitialRef.current = true;
 
     if (animate) {
       flyingToFocusRef.current = true;
       map.flyTo({
         center: [lon, lat],
         zoom: 12,
-        duration: 1100,
+        duration: 950,
         essential: true,
         padding,
       });
@@ -127,7 +130,7 @@ export function MapCanvas({
     }
   };
 
-  // Initialize MapLibre instance once
+  // Initialize MapLibre instance once, starting directly at target coordinates when available
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -139,11 +142,14 @@ export function MapCanvas({
       const style = await getMapStyle(startTheme);
       if (cancelled || !containerRef.current) return;
 
+      const { lat: startLat, lon: startLon } = latestCoordsRef.current;
+      const hasInitialCoords = startLat != null && startLon != null;
+
       const map = new MapLibreMap({
         container: containerRef.current,
         style,
-        center: [0, 20],
-        zoom: 2,
+        center: hasInitialCoords ? [startLon, startLat] : [0, 20],
+        zoom: hasInitialCoords ? 12 : 2,
         attributionControl: false,
       });
 
@@ -170,7 +176,7 @@ export function MapCanvas({
         }
       }
 
-      // Fly to coordinates if lookup finished before map initialization completed
+      // Jump straight to initial coordinates with exact padding (no wasted zoom-2 world tiles or 1.1s delay)
       const { lat, lon } = latestCoordsRef.current;
       if (lat != null && lon != null) {
         updateMarkerAndCamera(map, lat, lon, false);
@@ -186,14 +192,16 @@ export function MapCanvas({
       mapRef.current?.remove();
       mapRef.current = null;
       appliedThemeRef.current = null;
+      hasPositionedInitialRef.current = false;
     };
   }, []);
 
-  // Update pin and camera when coordinates change
+  // Update pin and camera when coordinates change (instant jump on very first position, smooth flyTo thereafter)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || latitude == null || longitude == null) return;
-    updateMarkerAndCamera(map, latitude, longitude, true);
+    const animate = hasPositionedInitialRef.current;
+    updateMarkerAndCamera(map, latitude, longitude, animate);
   }, [latitude, longitude, recenterSignal]);
 
   // Smoothly re-center pin in the visible mobile map window whenever sheet detent height changes
@@ -214,12 +222,11 @@ export function MapCanvas({
       if (!mapRef.current) return;
       const padding = getCameraPadding(mobileBottomInset);
       if (flyingToFocusRef.current) {
-        // Keep zooming in to street level (12) instead of aborting the in-flight flyTo
         mapRef.current.flyTo({
           center: [longitude, latitude],
           zoom: 12,
           padding,
-          duration: 800,
+          duration: 750,
           essential: true,
         });
         mapRef.current.once('moveend', () => {
@@ -229,7 +236,7 @@ export function MapCanvas({
         mapRef.current.easeTo({
           center: [longitude, latitude],
           padding,
-          duration: 280,
+          duration: 240,
           essential: true,
         });
       }
@@ -265,3 +272,5 @@ export function MapCanvas({
     />
   );
 }
+
+export default MapCanvas;

@@ -491,13 +491,33 @@ export default {
       return handleLookup(request, target || null, env, ctx);
     }
 
-    // Root path: return JSON for CLI clients (curl, httpie, etc.), SPA HTML for browsers
+    // Root path: return JSON for CLI clients (curl, httpie, etc.), SPA HTML with inlined cf bootstrap for browsers
     if (pathname === '/' || pathname === '') {
       if (prefersJson(request)) {
         const q = url.searchParams.get('q');
         return handleLookup(request, q, env, ctx);
       }
-      return env.ASSETS.fetch(new Request(new URL('/', request.url), request));
+
+      const htmlRes = await env.ASSETS.fetch(new Request(new URL('/', request.url), request));
+      const cfBootstrap = !url.searchParams.get('q') ? lookupFromCloudflareCf(request) : null;
+      const contentType = htmlRes.headers.get('content-type') ?? '';
+      if (!cfBootstrap || !contentType.includes('text/html')) {
+        return htmlRes;
+      }
+
+      const safeJson = JSON.stringify(cfBootstrap).replace(/</g, '\\u003c');
+      const headers = new Headers(htmlRes.headers);
+      headers.set('cache-control', 'private, no-store');
+
+      return new HTMLRewriter()
+        .on('head', {
+          element(el) {
+            el.prepend(`<script>window.__INITIAL_LOOKUP__=${safeJson};</script>`, {
+              html: true,
+            });
+          },
+        })
+        .transform(new Response(htmlRes.body, { status: htmlRes.status, headers }));
     }
 
     // Dynamic path like /8.8.8.8 or /github.com
