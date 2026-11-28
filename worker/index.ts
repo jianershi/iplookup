@@ -498,7 +498,8 @@ export default {
         return handleLookup(request, q, env, ctx);
       }
 
-      const htmlRes = await env.ASSETS.fetch(new Request(new URL('/', request.url), request));
+      // Omit conditional headers (If-None-Match / If-Modified-Since) so ASSETS never returns 304 for personalized HTML
+      const htmlRes = await env.ASSETS.fetch(new Request(new URL('/', request.url)));
       const cfBootstrap = !url.searchParams.get('q') ? lookupFromCloudflareCf(request) : null;
       const contentType = htmlRes.headers.get('content-type') ?? '';
       if (!cfBootstrap || !contentType.includes('text/html')) {
@@ -507,7 +508,11 @@ export default {
 
       const safeJson = JSON.stringify(cfBootstrap).replace(/</g, '\\u003c');
       const headers = new Headers(htmlRes.headers);
-      headers.set('cache-control', 'private, no-store');
+      headers.delete('etag');
+      headers.delete('last-modified');
+      headers.set('cache-control', 'no-store, no-cache, must-revalidate, max-age=0');
+      headers.set('pragma', 'no-cache');
+      headers.set('expires', '0');
 
       return new HTMLRewriter()
         .on('head', {

@@ -221,6 +221,7 @@ export async function lookupIp(
 
   try {
     const response = await fetch(endpoint, {
+      cache: 'no-store',
       headers: { accept: 'application/json' },
       signal,
     });

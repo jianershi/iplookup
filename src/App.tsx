@@ -167,24 +167,27 @@ export default function App() {
     [],
   );
 
+  const refreshDualStack = useCallback(async (signal?: AbortSignal) => {
+    setDualStackLoading(true);
+    try {
+      const ips = await detectDualStackIps(signal);
+      if (!signal?.aborted) setDualStack(ips);
+    } finally {
+      if (!signal?.aborted) setDualStackLoading(false);
+    }
+  }, []);
+
   // Defer dual-stack ipify probes slightly so map tiles get full mobile bandwidth priority on load
   useEffect(() => {
     const controller = new AbortController();
-    setDualStackLoading(true);
     const timer = window.setTimeout(() => {
-      void detectDualStackIps(controller.signal)
-        .then((ips) => {
-          if (!controller.signal.aborted) setDualStack(ips);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setDualStackLoading(false);
-        });
+      void refreshDualStack(controller.signal);
     }, 250);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, []);
+  }, [refreshDualStack]);
 
   const triggerDnsLeakTest = useCallback(async () => {
     dnsAbortRef.current?.abort();
@@ -484,6 +487,7 @@ export default function App() {
             onClick={() => {
               setMobileSearchOpen(false);
               void performLookup('', true);
+              void refreshDualStack();
             }}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/85 px-3.5 text-xs font-medium text-slate-700 shadow-lg shadow-slate-900/5 ring-1 ring-inset ring-white/60 backdrop-blur-md transition hover:text-sky-600 dark:border-slate-800/80 dark:bg-slate-900/85 dark:text-slate-200 dark:ring-white/10 dark:hover:text-sky-400"
             title="Center on your current IP"
