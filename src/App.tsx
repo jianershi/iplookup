@@ -177,16 +177,11 @@ export default function App() {
     }
   }, []);
 
-  // Defer dual-stack ipify probes slightly so map tiles get full mobile bandwidth priority on load
+  // Run dual-stack ipify probes immediately on mount so QUIC handoff reconciliation finishes fast
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void refreshDualStack(controller.signal);
-    }, 250);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
+    void refreshDualStack(controller.signal);
+    return () => controller.abort();
   }, [refreshDualStack]);
 
   const triggerDnsLeakTest = useCallback(async () => {
