@@ -75,20 +75,24 @@ curl https://<your-worker-host>/api/lookup/8.8.8.8
 
 ### GitHub Pages (Pure Static Fallback)
 
-Build the static bundle without the Worker runtime:
+Pushing to `master` automatically builds and deploys the static bundle via [.github/workflows/pages.yml](.github/workflows/pages.yml) once **Settings -> Pages -> Source** is set to **GitHub Actions**.
+
+To build the static bundle locally without the Worker runtime:
 
 ```bash
 npm run build:static
 ```
 
-Publish the `dist/` directory to GitHub Pages. When `/api/lookup` is not available, the client automatically falls back to HTTPS IP geolocation APIs and DNS-over-HTTPS.
+When `/api/lookup` is not available, the client automatically queries HTTPS IP geolocation APIs and DNS-over-HTTPS directly.
 
 ## Credits
 
-- Vector map rendering by [MapLibre GL JS](https://maplibre.org/) and tiles by [OpenFreeMap](https://openfreemap.org/) (OpenStreetMap data).
-- Map marker silhouette originally designed by Kelly Walker from The Noun Project.
-- Accent color is 紅 (*kurenai*, `#CB1B45`) from [Nippon Colors](https://nipponcolors.com/#kurenai).
-- Original layout inspired by `@sleepingkyoto` (`ip.milk.tea.jp`).
+- **Maps & Tiles**: [MapLibre GL JS](https://maplibre.org/) and [OpenFreeMap](https://openfreemap.org/) (data from [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors).
+- **IP Geolocation, DNS & Diagnostics**: Cloudflare Workers edge geolocation, [ipwho.is](https://ipwho.is/), [ip-api.com](https://ip-api.com/) (also used for EDNS DNS leak checks), [FreeIPAPI](https://freeipapi.com/), [ipify](https://www.ipify.org/), [bash.ws](https://bash.ws/), and Cloudflare DNS-over-HTTPS.
+- **Design & Inspiration**:
+  - Map marker silhouette originally inspired by Kelly Walker on [The Noun Project](https://thenounproject.com/).
+  - JSON key accent color is 紅 (*kurenai*, `#CB1B45`) from [Nippon Colors](https://nipponcolors.com/#kurenai).
+  - Original 2013 layout inspired by [@liliff](https://github.com/liliff).
 
 ## License
 
