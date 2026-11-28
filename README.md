@@ -96,4 +96,4 @@ When `/api/lookup` is not available, the client automatically queries HTTPS IP g
 
 ## License
 
-MIT License — see [license.txt](license.txt).
+MIT License — see [LICENSE](LICENSE).
