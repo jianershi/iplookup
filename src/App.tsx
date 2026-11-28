@@ -219,6 +219,48 @@ export default function App() {
         sameIp(result.ip, dualStack?.ipv6)),
   );
 
+  // Reconcile stale Cloudflare HTTP/2 or HTTP/3 QUIC connection-migrated IPs after Cellular <-> Wi-Fi handoff:
+  // If we're on My IP (result.isSelf) and fresh single-stack ipify probes return IPs that do NOT match result.ip,
+  // automatically look up the fresh interface IP so Location/ISP/Pin stay in sync with the active network.
+  const reconciledStaleIpRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!result || !result.isSelf || !dualStack || dualStackLoading || loading) return;
+    if (!dualStack.ipv4 && !dualStack.ipv6) return;
+
+    const matchesV4 = sameIp(result.ip, dualStack.ipv4);
+    const matchesV6 = sameIp(result.ip, dualStack.ipv6);
+    if (matchesV4 || matchesV6) {
+      reconciledStaleIpRef.current = null;
+      return;
+    }
+
+    const freshIp =
+      result.type === 'IPv6'
+        ? (dualStack.ipv6 ?? dualStack.ipv4)
+        : (dualStack.ipv4 ?? dualStack.ipv6);
+    if (!freshIp) return;
+
+    const key = `${result.ip}->${freshIp}`;
+    if (reconciledStaleIpRef.current === key) return;
+    reconciledStaleIpRef.current = key;
+
+    let cancelled = false;
+    void lookupIp(freshIp)
+      .then((freshData) => {
+        if (cancelled) return;
+        setResult({ ...freshData, isSelf: true, query: freshData.ip });
+        if (freshData.country) setSelfCountry(freshData.country);
+        setRecenterSignal((n) => n + 1);
+      })
+      .catch(() => {
+        // Keep existing result if reconciliation fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [result, dualStack, dualStackLoading, loading]);
+
   // Run DNS leak test immediately when user opens the standalone DNS Leak tab,
   // or after a short yield on initial My IP load so map tiles aren't competing with 6 TLS handshakes
   useEffect(() => {
