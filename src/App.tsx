@@ -256,6 +256,100 @@ export default function App() {
     };
   }, [result, dualStack, dualStackLoading, loading]);
 
+  // Auto-check for network/IP changes when returning to the tab (visibilitychange) or coming back online,
+  // only when viewing My IP. Stays completely silent (no flicker or map jump) if IPs have not changed.
+  const hiddenAtRef = useRef<number | null>(null);
+  const networkCheckInFlightRef = useRef(false);
+  const resultRef = useRef<IpLookupResult | null>(result);
+  const isOwnIpRef = useRef(isOwnIp);
+  resultRef.current = result;
+  isOwnIpRef.current = isOwnIp;
+
+  useEffect(() => {
+    let settleTimer: number | undefined;
+
+    const checkForNetworkChange = async () => {
+      if (networkCheckInFlightRef.current || !isOwnIpRef.current) return;
+      const currentResult = resultRef.current;
+      if (!currentResult) return;
+
+      networkCheckInFlightRef.current = true;
+      try {
+        const freshIps = await detectDualStackIps();
+        if (!freshIps.ipv4 && !freshIps.ipv6) return;
+
+        const prevDual = dualStackRef.current;
+        const activeStillMatches =
+          sameIp(currentResult.ip, freshIps.ipv4) ||
+          sameIp(currentResult.ip, freshIps.ipv6);
+        const dualChanged =
+          !sameIp(prevDual?.ipv4, freshIps.ipv4) ||
+          !sameIp(prevDual?.ipv6, freshIps.ipv6);
+
+        if (activeStillMatches && !dualChanged) {
+          return;
+        }
+
+        setDualStack(freshIps);
+
+        // If the displayed IP is no longer one of our live interface IPs, update geo, pin, and DNS leak test
+        if (!activeStillMatches) {
+          const nextIp =
+            currentResult.type === 'IPv6'
+              ? (freshIps.ipv6 ?? freshIps.ipv4)
+              : (freshIps.ipv4 ?? freshIps.ipv6);
+          if (nextIp) {
+            const freshData = await lookupIp(nextIp);
+            setResult({ ...freshData, isSelf: true, query: freshData.ip });
+            if (freshData.country) setSelfCountry(freshData.country);
+            setRecenterSignal((n) => n + 1);
+          }
+        }
+
+        // Refresh DNS leak resolvers whenever the network stack changed
+        void triggerDnsLeakTest();
+      } catch {
+        // Ignore transient handoff failures; user can still tap My IP manually
+      } finally {
+        networkCheckInFlightRef.current = false;
+      }
+    };
+
+    const scheduleCheck = (delayMs: number) => {
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        void checkForNetworkChange();
+      }, delayMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        window.clearTimeout(settleTimer);
+      } else if (document.visibilityState === 'visible') {
+        const awayMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+        hiddenAtRef.current = null;
+        if (awayMs >= 1000) {
+          scheduleCheck(350);
+        }
+      }
+    };
+
+    const onOnline = () => {
+      if (document.visibilityState === 'visible') {
+        scheduleCheck(450);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearTimeout(settleTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [triggerDnsLeakTest]);
+
   // Run DNS leak test immediately when user opens the standalone DNS Leak tab,
   // or after a short yield on initial My IP load so map tiles aren't competing with 6 TLS handshakes
   useEffect(() => {
