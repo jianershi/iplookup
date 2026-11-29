@@ -246,6 +246,7 @@ export default function App() {
         setResult({ ...freshData, isSelf: true, query: freshData.ip });
         if (freshData.country) setSelfCountry(freshData.country);
         setRecenterSignal((n) => n + 1);
+        void triggerDnsLeakTest();
       })
       .catch(() => {
         // Keep existing result if reconciliation fails
@@ -254,7 +255,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [result, dualStack, dualStackLoading, loading]);
+  }, [result, dualStack, dualStackLoading, loading, triggerDnsLeakTest]);
 
   // Auto-check for network/IP changes when returning to the tab (visibilitychange) or coming back online,
   // only when viewing My IP. Stays completely silent (no flicker or map jump) if IPs have not changed.
@@ -619,6 +620,7 @@ export default function App() {
               setMobileSearchOpen(false);
               void performLookup('', true);
               void refreshDualStack();
+              void triggerDnsLeakTest();
             }}
             className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/85 px-3.5 text-xs font-medium text-slate-700 shadow-lg shadow-slate-900/5 ring-1 ring-inset ring-white/60 backdrop-blur-md transition hover:text-sky-600 dark:border-slate-800/80 dark:bg-slate-900/85 dark:text-slate-200 dark:ring-white/10 dark:hover:text-sky-400"
             title="Center on your current IP"
