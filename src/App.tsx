@@ -214,13 +214,18 @@ export default function App() {
         sameIp(result.ip, dualStack?.ipv6)),
   );
 
-  // Reconcile stale Cloudflare HTTP/2 or HTTP/3 QUIC connection-migrated IPs after Cellular <-> Wi-Fi handoff:
-  // If we're on My IP (result.isSelf) and fresh single-stack ipify probes return IPs that do NOT match result.ip,
-  // automatically look up the fresh interface IP so Location/ISP/Pin stay in sync with the active network.
+  // Reconcile stale Cloudflare HTTP/3 QUIC connection-migrated IPs after Cellular <-> Wi-Fi handoff:
+  // Only run when Cloudflare Edge actually served the lookup over HTTP/3 (QUIC) on a reload or manual
+  // My IP refresh. Corporate multi-IP egress proxies (e.g. Zscaler over HTTP/2 or split-tunnel NAT pools)
+  // legitimately route Cloudflare and ipify out of different egress IPs and must NOT be overwritten.
   const reconciledStaleIpRef = useRef<string | null>(null);
+  const manualMyIpRefreshRef = useRef(false);
   useEffect(() => {
     if (!result || !result.isSelf || !dualStack || dualStackLoading || loading) return;
     if (!dualStack.ipv4 && !dualStack.ipv6) return;
+
+    const wasManualRefresh = manualMyIpRefreshRef.current;
+    manualMyIpRefreshRef.current = false;
 
     const matchesV4 = sameIp(result.ip, dualStack.ipv4);
     const matchesV6 = sameIp(result.ip, dualStack.ipv6);
@@ -228,6 +233,30 @@ export default function App() {
       reconciledStaleIpRef.current = null;
       return;
     }
+
+    // Only Cloudflare Edge responses served over HTTP/3 QUIC can carry a connection-migrated stale IP.
+    if (result.source !== 'cloudflare-edge') return;
+
+    let servedOverHttp3 = false;
+    if (typeof performance !== 'undefined') {
+      if (wasManualRefresh) {
+        const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+        for (let i = resources.length - 1; i >= 0; i -= 1) {
+          if (resources[i].name.includes('/api/lookup')) {
+            servedOverHttp3 = resources[i].nextHopProtocol?.toLowerCase().startsWith('h3') ?? false;
+            break;
+          }
+        }
+      } else {
+        const nav = performance.getEntriesByType('navigation')[0] as
+          | PerformanceNavigationTiming
+          | undefined;
+        servedOverHttp3 = Boolean(
+          nav && nav.type === 'reload' && nav.nextHopProtocol?.toLowerCase().startsWith('h3'),
+        );
+      }
+    }
+    if (!servedOverHttp3) return;
 
     const freshIp =
       result.type === 'IPv6'
@@ -287,7 +316,9 @@ export default function App() {
           !sameIp(prevDual?.ipv4, freshIps.ipv4) ||
           !sameIp(prevDual?.ipv6, freshIps.ipv6);
 
-        if (activeStillMatches && !dualChanged) {
+        // If we already had a dual-stack baseline and neither IPv4 nor IPv6 changed, the network
+        // did not change — stay silent even behind multi-IP egress proxies like Zscaler.
+        if ((prevDual && !dualChanged) || (activeStillMatches && !dualChanged)) {
           return;
         }
 
@@ -618,6 +649,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setMobileSearchOpen(false);
+              manualMyIpRefreshRef.current = true;
               void performLookup('', true);
               void refreshDualStack();
               void triggerDnsLeakTest();

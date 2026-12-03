@@ -130,6 +130,8 @@ async function lookupDirectHttps(target: string | undefined, signal?: AbortSigna
         return {
           ip: data.ip,
           query: target || data.ip,
+          type: data.ip.includes(':') ? 'IPv6' : 'IPv4',
+          isSelf: !target,
           ...(resolvedIps ? { resolvedIps } : {}),
           city: data.city || null,
           region: data.region || null,
@@ -184,6 +186,8 @@ async function lookupDirectHttps(target: string | undefined, signal?: AbortSigna
   return {
     ip: fb.ipAddress,
     query: target || fb.ipAddress,
+    type: fb.ipAddress.includes(':') ? 'IPv6' : 'IPv4',
+    isSelf: !target,
     ...(resolvedIps ? { resolvedIps } : {}),
     city: fb.cityName && fb.cityName !== '-' ? fb.cityName : null,
     region: fb.regionName && fb.regionName !== '-' ? fb.regionName : null,
