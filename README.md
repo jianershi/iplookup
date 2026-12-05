@@ -4,19 +4,19 @@ IP Lookup shows geographic and network information for any IPv4 address, IPv6 ad
 
 ## Features
 
-- **Zero-cost vector maps**: Uses [MapLibre GL JS](https://maplibre.org/) and [OpenFreeMap](https://openfreemap.org/) vector tiles with no API key required.
-- **Instant visitor lookup**: On Cloudflare Workers, visitor IP geolocation reads directly from `request.cf` with no upstream API call.
-- **Domain and IP resolution**: Resolves domain names over DNS-over-HTTPS (A and AAAA records) and lets you click any resolved IP.
-- **Dual-stack IPv4/IPv6 & DNS leak test**: Detects both your IPv4 and IPv6 addresses and probes your active DNS resolvers (including EDNS Client Subnet exposure) using free HTTPS endpoints.
+- **Zero-cost vector maps**: Uses [MapLibre GL JS](https://maplibre.org/) and [OpenFreeMap](https://openfreemap.org/) vector tiles with no API key required, plus edge-cached TileJSON-inlined map styles (`/api/map-style/*`) and Service Worker caching for instant repeat loads.
+- **Instant visitor lookup**: On Cloudflare Workers, visitor IP geolocation reads directly from `request.cf` with no upstream API call and server-renders the initial IP card directly into the HTML response.
+- **Domain and IP resolution**: Resolves domain names over DNS-over-HTTPS (A and AAAA records), uses L1/L2 edge caching with hedged GeoIP failover for external lookups, and lets you click any resolved IP.
+- **Dual-stack IPv4/IPv6 & streaming DNS leak test**: Detects both your IPv4 and IPv6 addresses over TCP-only endpoints, streams active DNS resolvers (including EDNS Client Subnet exposure) as probes resolve, and auto-refreshes when you return after a network or VPN switch.
 - **CLI and REST API**: Supports `curl` on `/` and `/<ip-or-domain>`, plus `/api/lookup/<target>`.
-- **Hybrid deployment**: Runs on Cloudflare Workers (with edge caching and REST API) and also builds as a pure static site for GitHub Pages.
+- **Hybrid deployment**: Runs on Cloudflare Workers (with SSR, edge caching, and REST API) and also builds as a pure static site for GitHub Pages.
 - **Responsive UI**: Supports light and dark themes, structured detail and JSON views, shareable URLs, draggable mobile sheet, and `/` keyboard search.
 
 ## Tech Stack
 
-- React 19, TypeScript, Vite, Tailwind CSS v4
+- Preact (`preact/compat`), TypeScript, Vite, Tailwind CSS v4
 - MapLibre GL JS + OpenFreeMap vector tiles
-- Cloudflare Workers (Static Assets + Edge API)
+- Cloudflare Workers (Static Assets + Edge API + SSR) + Service Worker cache
 
 ## Local Development
 
@@ -88,7 +88,7 @@ When `/api/lookup` is not available, the client automatically queries HTTPS IP g
 ## Credits
 
 - **Maps & Tiles**: [MapLibre GL JS](https://maplibre.org/) and [OpenFreeMap](https://openfreemap.org/) (data from [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors).
-- **IP Geolocation, DNS & Diagnostics**: Cloudflare Workers edge geolocation, [ipwho.is](https://ipwho.is/), [ip-api.com](https://ip-api.com/) (also used for EDNS DNS leak checks), [FreeIPAPI](https://freeipapi.com/), [ipify](https://www.ipify.org/), [bash.ws](https://bash.ws/), and Cloudflare DNS-over-HTTPS.
+- **IP Geolocation, DNS & Diagnostics**: Cloudflare Workers edge geolocation, [ipwho.is](https://ipwho.is/), [ip-api.com](https://ip-api.com/) (also used for EDNS DNS leak checks), [GeoJS](https://www.geojs.io/), [FreeIPAPI](https://freeipapi.com/), [ipify](https://www.ipify.org/), [SeeIP](https://seeip.org/), [bash.ws](https://bash.ws/), and Cloudflare DNS-over-HTTPS.
 - **Design & Inspiration**:
   - Map marker silhouette originally inspired by Kelly Walker on [The Noun Project](https://thenounproject.com/).
   - JSON key accent color is 紅 (*kurenai*, `#CB1B45`) from [Nippon Colors](https://nipponcolors.com/#kurenai).
