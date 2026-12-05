@@ -10,6 +10,15 @@ export default defineConfig({
   define: {
     __STATIC_BUILD__: JSON.stringify(isStaticBuild),
   },
+  resolve: {
+    alias: {
+      react: 'preact/compat',
+      'react-dom': 'preact/compat',
+      'react-dom/client': 'preact/compat/client',
+      'react/jsx-runtime': 'preact/jsx-runtime',
+      'react/jsx-dev-runtime': 'preact/jsx-runtime',
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

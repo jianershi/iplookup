@@ -1,8 +1,246 @@
 import type { IpLookupResult, LookupErrorResponse } from '../src/lib/types';
+import { DEFAULT_ZOOM, latLonToTile } from '../src/lib/tiles';
 
 export interface Env {
   ASSETS: Fetcher;
   IPINFO_TOKEN?: string;
+}
+
+// Sub-millisecond L1 in-isolate cache for customized OpenFreeMap vector styles + resolved TileJSON
+const MAP_STYLE_TTL_MS = 60 * 60 * 1000;
+const l1MapStyleCache = new Map<string, { body: string; expiresAt: number }>();
+let latestPlanetTileTemplate: string | null = null;
+
+function applyCustomPalette(style: Record<string, unknown>, theme: 'light' | 'dark'): void {
+  const layers = style.layers;
+  if (!Array.isArray(layers)) return;
+  for (const rawLayer of layers) {
+    const layer = rawLayer as { id?: string; type?: string; paint?: Record<string, unknown> };
+    if (!layer?.paint || typeof layer.id !== 'string') continue;
+    const id = layer.id.toLowerCase();
+    const paint = layer.paint;
+
+    if (theme === 'light') {
+      if (layer.type === 'background') {
+        paint['background-color'] = '#f4f5f4';
+      } else if (layer.type === 'fill' && id.includes('water')) {
+        paint['fill-color'] = '#5ea9e6';
+      } else if (layer.type === 'line' && id.includes('waterway')) {
+        paint['line-color'] = '#4e9cdb';
+      } else if (
+        layer.type === 'fill' &&
+        (id.includes('park') ||
+          id.includes('landcover') ||
+          id.includes('wood') ||
+          id.includes('grass'))
+      ) {
+        paint['fill-color'] = '#e9ecea';
+      }
+    } else {
+      if (layer.type === 'background') {
+        paint['background-color'] = '#0f141c';
+      } else if (layer.type === 'fill' && id.includes('water')) {
+        paint['fill-color'] = '#16273c';
+      } else if (layer.type === 'line' && id.includes('waterway')) {
+        paint['line-color'] = '#1b314a';
+      }
+    }
+  }
+}
+
+async function handleMapStyle(
+  request: Request,
+  theme: 'light' | 'dark',
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const t0 = Date.now();
+  const mem = l1MapStyleCache.get(theme);
+  if (mem && Date.now() < mem.expiresAt) {
+    return new Response(mem.body, {
+      status: 200,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'public, max-age=3600, s-maxage=3600',
+        'x-cache': 'HIT-MEM',
+        'server-timing': `edge;dur=${Date.now() - t0}`,
+      },
+    });
+  }
+
+  const cacheUrl = new URL(request.url);
+  cacheUrl.pathname = `/__cache/map-style/v1/${theme}`;
+  cacheUrl.search = '';
+  const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
+  const cache = caches.default;
+  const edgeHit = await cache.match(cacheKey);
+  if (edgeHit) {
+    const hitHeaders = new Headers(edgeHit.headers);
+    hitHeaders.set('x-cache', 'HIT-EDGE');
+    hitHeaders.set('server-timing', `edge;dur=${Date.now() - t0}`);
+    ctx.waitUntil(
+      edgeHit
+        .clone()
+        .text()
+        .then((body) => {
+          l1MapStyleCache.set(theme, { body, expiresAt: Date.now() + MAP_STYLE_TTL_MS });
+          const match = body.match(/https:\/\/tiles\.openfreemap\.org\/planet\/[^"]+\/\{z\}\/\{x\}\/\{y\}\.pbf/);
+          if (match) latestPlanetTileTemplate = match[0];
+        })
+        .catch(() => {}),
+    );
+    return new Response(edgeHit.body, { status: edgeHit.status, headers: hitHeaders });
+  }
+
+  const styleUrl =
+    theme === 'dark'
+      ? 'https://tiles.openfreemap.org/styles/dark'
+      : 'https://tiles.openfreemap.org/styles/positron';
+
+  const [styleRes, planetRes] = await Promise.all([
+    fetch(styleUrl),
+    fetch('https://tiles.openfreemap.org/planet').catch(() => null),
+  ]);
+
+  if (!styleRes.ok) {
+    return jsonResponse({ error: 'Unable to load upstream map style.' }, 502);
+  }
+
+  const style = (await styleRes.json()) as Record<string, unknown>;
+  applyCustomPalette(style, theme);
+
+  // Inline live TileJSON tiles[] directly into the style so MapLibre skips the serial /planet hop
+  if (planetRes?.ok) {
+    try {
+      const tileJson = (await planetRes.json()) as {
+        tiles?: string[];
+        minzoom?: number;
+        maxzoom?: number;
+        bounds?: number[];
+        attribution?: string;
+      };
+      const sources = style.sources as Record<string, Record<string, unknown>> | undefined;
+      if (sources?.openmaptiles && Array.isArray(tileJson.tiles) && tileJson.tiles.length > 0) {
+        delete sources.openmaptiles.url;
+        sources.openmaptiles.tiles = tileJson.tiles;
+        if (typeof tileJson.minzoom === 'number') sources.openmaptiles.minzoom = tileJson.minzoom;
+        if (typeof tileJson.maxzoom === 'number') sources.openmaptiles.maxzoom = tileJson.maxzoom;
+        if (Array.isArray(tileJson.bounds)) sources.openmaptiles.bounds = tileJson.bounds;
+        if (typeof tileJson.attribution === 'string') {
+          sources.openmaptiles.attribution = tileJson.attribution;
+        }
+        latestPlanetTileTemplate = tileJson.tiles[0];
+      }
+    } catch {
+      // Keep original source.url if TileJSON parsing fails
+    }
+  }
+
+  const body = JSON.stringify(style);
+  l1MapStyleCache.set(theme, { body, expiresAt: Date.now() + MAP_STYLE_TTL_MS });
+
+  const response = new Response(body, {
+    status: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'public, max-age=3600, s-maxage=3600',
+      'x-cache': 'MISS',
+      'server-timing': `edge;dur=${Date.now() - t0}`,
+    },
+  });
+  ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  return response;
+}
+
+// Sub-millisecond L1 in-isolate LRU cache for hot external IP/domain lookups
+const L1_CACHE_MAX = 512;
+const L1_CACHE_TTL_MS = 60 * 60 * 1000;
+const l1LookupCache = new Map<string, { result: IpLookupResult; expiresAt: number }>();
+
+function getFromL1(key: string): IpLookupResult | null {
+  const entry = l1LookupCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    l1LookupCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  l1LookupCache.delete(key);
+  l1LookupCache.set(key, entry);
+  return entry.result;
+}
+
+function setInL1(key: string, result: IpLookupResult): void {
+  if (l1LookupCache.size >= L1_CACHE_MAX) {
+    const oldest = l1LookupCache.keys().next().value;
+    if (oldest !== undefined) l1LookupCache.delete(oldest);
+  }
+  l1LookupCache.set(key, { result, expiresAt: Date.now() + L1_CACHE_TTL_MS });
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderSsrShell(data: IpLookupResult): string {
+  const locationParts = [data.city, data.region, data.country].filter(Boolean);
+  const locationLine = locationParts.length > 0 ? locationParts.join(', ') : 'Unknown location';
+  const ispText = data.isp || data.org || '—';
+  const asnText = data.asn ? `AS${data.asn}` : '—';
+  const coordsText =
+    data.latitude != null && data.longitude != null
+      ? `${data.latitude.toFixed(4)}, ${data.longitude.toFixed(4)}`
+      : '—';
+  const tzText = data.timezone || '—';
+
+  return `
+    <div class="relative h-dvh w-screen overflow-hidden select-none bg-[#f4f5f4] dark:bg-[#0f141c]">
+      <header class="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4">
+        <div class="pointer-events-auto">
+          <div class="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/85 px-3.5 text-xs font-medium text-slate-700 shadow-lg shadow-slate-900/5 ring-1 ring-inset ring-white/60 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/85 dark:text-slate-200 dark:ring-white/10">
+            <span class="h-2.5 w-2.5 rounded-full bg-sky-500"></span>
+            <span>My IP</span>
+          </div>
+        </div>
+      </header>
+      <aside class="pointer-events-auto fixed z-20 flex flex-col overflow-hidden bottom-0 inset-x-0 max-h-[82dvh] rounded-t-3xl border-t border-slate-200/85 bg-white/94 shadow-[0_-12px_36px_rgba(15,23,42,0.12)] backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-900/94 md:inset-x-auto md:bottom-4 md:right-4 md:w-[420px] md:max-w-[calc(100vw-2rem)] md:rounded-2xl md:border md:bg-white/88 md:shadow-2xl md:shadow-slate-900/12 md:ring-1 md:ring-inset md:ring-white/60 md:dark:bg-slate-900/88 md:dark:ring-white/10">
+        <div class="flex w-full items-center justify-center py-2.5 md:hidden">
+          <span class="h-1 w-10 rounded-full bg-slate-300/90 dark:bg-slate-600/90"></span>
+        </div>
+        <div class="px-4 pb-3 md:px-4 md:pt-4">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-mono text-lg font-semibold tracking-tight text-slate-900 sm:text-xl dark:text-white">${escapeHtml(data.ip)}</div>
+              <div class="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">${escapeHtml(locationLine)}</div>
+            </div>
+          </div>
+        </div>
+        <div class="hidden border-t border-slate-200/75 px-4 py-3 text-xs md:block dark:border-slate-800/80">
+          <div class="grid grid-cols-2 gap-2">
+            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
+              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">ISP / Org</div>
+              <div class="mt-0.5 truncate font-medium text-slate-800 dark:text-slate-100">${escapeHtml(ispText)}</div>
+            </div>
+            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
+              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">ASN</div>
+              <div class="mt-0.5 truncate font-mono font-medium text-slate-800 dark:text-slate-100">${escapeHtml(asnText)}</div>
+            </div>
+            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
+              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">Coordinates</div>
+              <div class="mt-0.5 truncate font-mono font-medium text-slate-800 dark:text-slate-100">${escapeHtml(coordsText)}</div>
+            </div>
+            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
+              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">Timezone</div>
+              <div class="mt-0.5 truncate font-medium text-slate-800 dark:text-slate-100">${escapeHtml(tzText)}</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>`;
 }
 
 const IPV4_REGEX =
@@ -60,14 +298,21 @@ function prefersJson(request: Request): boolean {
   return accept.includes('application/json') && !accept.includes('text/html');
 }
 
-function jsonResponse(body: IpLookupResult | LookupErrorResponse, status = 200, cacheControl = 'no-store'): Response {
+function jsonResponse(
+  body: IpLookupResult | LookupErrorResponse,
+  status = 200,
+  cacheControl = 'no-store',
+  extraHeaders?: Record<string, string>,
+): Response {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': cacheControl,
+    'access-control-allow-origin': '*',
+    ...extraHeaders,
+  };
   return new Response(JSON.stringify(body, null, 2) + '\n', {
     status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': cacheControl,
-      'access-control-allow-origin': '*',
-    },
+    headers,
   });
 }
 
@@ -348,18 +593,101 @@ async function fetchFromFreeIpApi(ip: string, query: string): Promise<IpLookupRe
   }
 }
 
+async function fetchFromGeoJs(ip: string, query: string): Promise<IpLookupResult | null> {
+  try {
+    const endpoint = ip
+      ? `https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`
+      : 'https://get.geojs.io/v1/ip/geo.json';
+    const res = await fetch(endpoint);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      ip?: string;
+      city?: string;
+      region?: string;
+      country?: string;
+      country_code?: string;
+      continent_code?: string;
+      latitude?: string;
+      longitude?: string;
+      timezone?: string;
+      asn?: number;
+      organization?: string;
+      organization_name?: string;
+    };
+    if (!data.ip) return null;
+    const lat = data.latitude != null ? Number(data.latitude) : null;
+    const lon = data.longitude != null ? Number(data.longitude) : null;
+    if (lat == null || lon == null || Number.isNaN(lat) || Number.isNaN(lon)) return null;
+
+    return {
+      ip: data.ip,
+      query: query || data.ip,
+      city: data.city || null,
+      region: data.region || null,
+      regionCode: null,
+      country: data.country || null,
+      countryCode: data.country_code?.toUpperCase() || null,
+      continent: continentCodeToName(data.continent_code ?? null),
+      postal: null,
+      latitude: lat,
+      longitude: lon,
+      timezone: data.timezone || null,
+      asn: typeof data.asn === 'number' ? data.asn : null,
+      org: data.organization_name || data.organization || null,
+      isp: data.organization_name || data.organization || null,
+      source: 'geojs.io',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function rejectNull(promise: Promise<IpLookupResult | null>): Promise<IpLookupResult> {
+  return promise.then((value) => {
+    if (!value) throw new Error('empty');
+    return value;
+  });
+}
+
+const HEDGE_DELAY_MS = 200;
+
 async function lookupIpUpstream(ip: string, query: string, env: Env): Promise<IpLookupResult | null> {
   if (env.IPINFO_TOKEN) {
     const r = await fetchFromIpInfo(ip, env.IPINFO_TOKEN, query);
     if (r) return r;
   }
-  const fromIpWho = await fetchFromIpWhoIs(ip, query);
-  if (fromIpWho) return fromIpWho;
 
-  const fromIpApi = await fetchFromIpApi(ip, query);
-  if (fromIpApi) return fromIpApi;
+  // Hedged request: query ipwho.is first so normal lookups use only 1 upstream API call.
+  // Fire ip-api.com + geojs.io only if ipwho.is fails early or hasn't responded within HEDGE_DELAY_MS.
+  const primary = fetchFromIpWhoIs(ip, query);
+  const HEDGE = Symbol('hedge');
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  return fetchFromFreeIpApi(ip, query);
+  const first = await Promise.race([
+    primary,
+    new Promise<typeof HEDGE>((resolve) => {
+      timer = setTimeout(() => resolve(HEDGE), HEDGE_DELAY_MS);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+
+  if (first !== HEDGE && first !== null) {
+    return first;
+  }
+
+  try {
+    const contenders =
+      first === HEDGE
+        ? [
+            rejectNull(primary),
+            rejectNull(fetchFromIpApi(ip, query)),
+            rejectNull(fetchFromGeoJs(ip, query)),
+          ]
+        : [rejectNull(fetchFromIpApi(ip, query)), rejectNull(fetchFromGeoJs(ip, query))];
+    return await Promise.any(contenders);
+  } catch {
+    return fetchFromFreeIpApi(ip, query);
+  }
 }
 
 async function handleLookup(
@@ -411,15 +739,38 @@ async function handleLookup(
     );
   }
 
-  // Edge cache for explicit lookups
+  const t0 = Date.now();
+  const normalizedTarget = target.toLowerCase();
+
+  // L1 sub-millisecond in-isolate memory cache
+  const memHit = getFromL1(normalizedTarget);
+  if (memHit) {
+    return jsonResponse(memHit, 200, 'public, max-age=3600, s-maxage=86400', {
+      'x-cache': 'HIT-MEM',
+      'server-timing': `edge;dur=${Date.now() - t0}`,
+    });
+  }
+
+  // L2 Cloudflare Edge cache for explicit lookups
   const cacheUrl = new URL(request.url);
-  cacheUrl.pathname = `/__cache/lookup/${encodeURIComponent(target.toLowerCase())}`;
+  cacheUrl.pathname = `/__cache/lookup/v2/${encodeURIComponent(normalizedTarget)}`;
   cacheUrl.search = '';
   const cacheKey = new Request(cacheUrl.toString(), { method: 'GET' });
   const cache = caches.default;
   const cached = await cache.match(cacheKey);
   if (cached) {
-    return cached;
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set('x-cache', 'HIT-EDGE');
+    hitHeaders.set('server-timing', `edge;dur=${Date.now() - t0}`);
+    // Warm L1 asynchronously
+    ctx.waitUntil(
+      cached
+        .clone()
+        .json()
+        .then((d) => setInL1(normalizedTarget, d as IpLookupResult))
+        .catch(() => {}),
+    );
+    return new Response(cached.body, { status: cached.status, headers: hitHeaders });
   }
 
   let ipToLookup = target;
@@ -450,7 +801,11 @@ async function handleLookup(
   result.type = result.ip.includes(':') ? 'IPv6' : 'IPv4';
   result.isSelf = false;
 
-  const response = jsonResponse(result, 200, 'public, max-age=3600, s-maxage=21600');
+  setInL1(normalizedTarget, result);
+  const response = jsonResponse(result, 200, 'public, max-age=3600, s-maxage=86400', {
+    'x-cache': 'MISS',
+    'server-timing': `edge;dur=${Date.now() - t0}`,
+  });
   ctx.waitUntil(cache.put(cacheKey, response.clone()));
   return response;
 }
@@ -473,6 +828,12 @@ export default {
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return jsonResponse({ error: 'Method not allowed' }, 405);
+    }
+
+    // Edge-cached, TileJSON-inlined custom vector styles: /api/map-style/light | /api/map-style/dark
+    if (pathname === '/api/map-style/light' || pathname === '/api/map-style/dark') {
+      const theme = pathname.endsWith('/dark') ? 'dark' : 'light';
+      return handleMapStyle(request, theme, ctx);
     }
 
     // Explicit API routes: /api/lookup, /api/lookup/:target, /api/:target
@@ -506,6 +867,7 @@ export default {
         return htmlRes;
       }
 
+      const t0 = Date.now();
       const safeJson = JSON.stringify(cfBootstrap).replace(/</g, '\\u003c');
       const headers = new Headers(htmlRes.headers);
       headers.delete('etag');
@@ -514,12 +876,37 @@ export default {
       headers.set('pragma', 'no-cache');
       headers.set('expires', '0');
 
+      // Preconnect OpenFreeMap + Cloudflare icanhazip, and preload the exact center z=12 .pbf vector
+      // tile whenever our L1 planet tile template is warm so tiles arrive before MapLibre finishes booting
+      let tilePreloadHtml = '';
+      if (cfBootstrap.latitude != null && cfBootstrap.longitude != null && latestPlanetTileTemplate) {
+        const centerTile = latLonToTile(cfBootstrap.latitude, cfBootstrap.longitude, DEFAULT_ZOOM);
+        const pbfUrl = latestPlanetTileTemplate
+          .replace('{z}', String(DEFAULT_ZOOM))
+          .replace('{x}', String(centerTile.x))
+          .replace('{y}', String(centerTile.y));
+        tilePreloadHtml = `<link rel="preload" as="fetch" crossorigin href="${pbfUrl}">`;
+      }
+      headers.append(
+        'link',
+        `<https://tiles.openfreemap.org>; rel=preconnect; crossorigin, <https://api4.ipify.org>; rel=preconnect; crossorigin`,
+      );
+
+      headers.set('server-timing', `edge;dur=${Date.now() - t0}`);
+      const ssrShell = renderSsrShell(cfBootstrap);
+
       return new HTMLRewriter()
         .on('head', {
           element(el) {
-            el.prepend(`<script>window.__INITIAL_LOOKUP__=${safeJson};</script>`, {
-              html: true,
-            });
+            el.prepend(
+              `<script>window.__INITIAL_LOOKUP__=${safeJson};</script>${tilePreloadHtml}`,
+              { html: true },
+            );
+          },
+        })
+        .on('#root', {
+          element(el) {
+            el.setInnerContent(ssrShell, { html: true });
           },
         })
         .transform(new Response(htmlRes.body, { status: htmlRes.status, headers }));

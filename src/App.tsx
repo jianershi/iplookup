@@ -193,7 +193,11 @@ export default function App() {
     setDnsError(null);
 
     try {
-      const report = await runDnsLeakTest(controller.signal);
+      const report = await runDnsLeakTest(controller.signal, (partial) => {
+        if (!controller.signal.aborted) {
+          setDnsReport(partial);
+        }
+      });
       if (!controller.signal.aborted) {
         setDnsReport(report);
       }
@@ -237,26 +241,37 @@ export default function App() {
     // Only Cloudflare Edge responses served over HTTP/3 QUIC can carry a connection-migrated stale IP.
     if (result.source !== 'cloudflare-edge') return;
 
-    let servedOverHttp3 = false;
+    // Only Cloudflare Edge responses over HTTP/3 QUIC can carry a connection-migrated stale IP.
+    // Explicitly skip when the browser confirms a non-QUIC TCP protocol (h2 / http/1.1, e.g. Zscaler).
+    // Allow both 'h3' AND empty '' (iOS Safari may redact nextHopProtocol when a Service Worker is active).
+    let mayBeMigratedQuic = false;
     if (typeof performance !== 'undefined') {
+      const isConfirmedTcp = (proto: string | undefined) => {
+        const p = (proto ?? '').toLowerCase();
+        return p === 'h2' || p.startsWith('http/1');
+      };
+
       if (wasManualRefresh) {
         const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+        let found = false;
         for (let i = resources.length - 1; i >= 0; i -= 1) {
           if (resources[i].name.includes('/api/lookup')) {
-            servedOverHttp3 = resources[i].nextHopProtocol?.toLowerCase().startsWith('h3') ?? false;
+            found = true;
+            mayBeMigratedQuic = !isConfirmedTcp(resources[i].nextHopProtocol);
             break;
           }
         }
+        if (!found) mayBeMigratedQuic = true;
       } else {
         const nav = performance.getEntriesByType('navigation')[0] as
           | PerformanceNavigationTiming
           | undefined;
-        servedOverHttp3 = Boolean(
-          nav && nav.type === 'reload' && nav.nextHopProtocol?.toLowerCase().startsWith('h3'),
+        mayBeMigratedQuic = Boolean(
+          nav && nav.type === 'reload' && !isConfirmedTcp(nav.nextHopProtocol),
         );
       }
     }
-    if (!servedOverHttp3) return;
+    if (!mayBeMigratedQuic) return;
 
     const freshIp =
       result.type === 'IPv6'
@@ -382,21 +397,12 @@ export default function App() {
     };
   }, [triggerDnsLeakTest]);
 
-  // Run DNS leak test immediately when user opens the standalone DNS Leak tab,
-  // or after a short yield on initial My IP load so map tiles aren't competing with 6 TLS handshakes
+  // Run DNS leak test immediately (no artificial delay now that the map is lightweight tiles
+  // and probes stream results progressively as the very first probe resolves)
   useEffect(() => {
     const needsDns = viewMode === 'dns' || (viewMode === 'details' && isOwnIp);
     if (!needsDns || dnsReport || dnsTesting || dnsError) return;
-
-    if (viewMode === 'dns') {
-      void triggerDnsLeakTest();
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      void triggerDnsLeakTest();
-    }, 650);
-    return () => window.clearTimeout(timer);
+    void triggerDnsLeakTest();
   }, [viewMode, isOwnIp, dnsReport, dnsTesting, dnsError, triggerDnsLeakTest]);
 
   // If returning to My IP while on the standalone DNS tab, fold into Details (which includes DNS)
@@ -623,7 +629,7 @@ export default function App() {
 
   return (
     <div className="relative h-dvh w-screen overflow-hidden select-none">
-      {/* Full-bleed vector map (code-split so the IP details card renders immediately) */}
+      {/* Full-bleed vector map (code-split so the 22 KB Preact UI mounts immediately over SSR) */}
       <Suspense
         fallback={
           <div

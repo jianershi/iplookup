@@ -26,39 +26,68 @@ function randomHex(byteLength: number): string {
 }
 
 async function fetchSingleStackIp(
-  url: string,
+  urls: readonly string[],
+  timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 4000);
-  const onParentAbort = () => controller.abort();
-  signal?.addEventListener('abort', onParentAbort, { once: true });
+  for (const url of urls) {
+    if (signal?.aborted) return null;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    const onParentAbort = () => controller.abort();
+    signal?.addEventListener('abort', onParentAbort, { once: true });
 
-  try {
-    const res = await fetch(url, {
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { ip?: unknown };
-    return typeof data.ip === 'string' && data.ip.trim() ? data.ip.trim() : null;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timeout);
-    signal?.removeEventListener('abort', onParentAbort);
+    try {
+      const res = await fetch(url, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) continue;
+      const text = (await res.text()).trim();
+      if (!text) continue;
+      if (text.startsWith('{')) {
+        const data = JSON.parse(text) as { ip?: unknown };
+        if (typeof data.ip === 'string' && data.ip.trim()) return data.ip.trim();
+      } else if (/^[0-9a-fA-F:.]+$/.test(text)) {
+        return text;
+      }
+    } catch {
+      // Try next fallback endpoint
+    } finally {
+      window.clearTimeout(timeout);
+      signal?.removeEventListener('abort', onParentAbort);
+    }
   }
+  return null;
 }
 
 /**
- * Detects both IPv4 and IPv6 public addresses in parallel using single-stack endpoints.
+ * Detects both IPv4 and IPv6 public addresses in parallel using strictly TCP-only (non-HTTP/3)
+ * single-stack endpoints. Avoiding HTTP/3 (QUIC) endpoints like icanhazip.com is critical on
+ * iOS Safari because QUIC Connection Migration carries the OLD IP across VPN/Wi-Fi/Cellular switches,
+ * whereas TCP sockets cannot migrate and always report the live interface IP.
  */
 export async function detectDualStackIps(
   signal?: AbortSignal,
 ): Promise<DualStackIps> {
+  const bust = Date.now();
   const [ipv4, ipv6] = await Promise.all([
-    fetchSingleStackIp('https://api4.ipify.org?format=json', signal),
-    fetchSingleStackIp('https://api6.ipify.org?format=json', signal),
+    fetchSingleStackIp(
+      [
+        `https://api4.ipify.org?format=json&_=${bust}`,
+        `https://ipv4.seeip.org/jsonip?_=${bust}`,
+      ],
+      3500,
+      signal,
+    ),
+    fetchSingleStackIp(
+      [
+        `https://api6.ipify.org?format=json&_=${bust}`,
+        `https://ipv6.seeip.org/jsonip?_=${bust}`,
+      ],
+      2500,
+      signal,
+    ),
   ]);
   return { ipv4, ipv6 };
 }
@@ -82,7 +111,22 @@ interface EdnsResponse {
 async function runEdnsIpApiTest(
   probes: number,
   signal?: AbortSignal,
+  onProgress?: (partial: DnsLeakReport) => void,
 ): Promise<DnsLeakReport | null> {
+  const byIp = new Map<string, DnsResolverInfo>();
+  let ednsSubnet: { ip: string; geo: string } | null = null;
+  let completed = 0;
+
+  const buildReport = (): DnsLeakReport => ({
+    resolvers: [...byIp.values()]
+      .map((r) => ({ ...r }))
+      .sort((a, b) => b.hits - a.hits),
+    ednsSubnet,
+    probesSent: completed,
+    source: 'edns.ip-api.com',
+    testedAt: Date.now(),
+  });
+
   const requests = Array.from({ length: probes }, async () => {
     // edns.ip-api.com requires a 32-character lowercase alphanumeric subdomain
     const subdomain = randomHex(16);
@@ -91,46 +135,39 @@ async function runEdnsIpApiTest(
         cache: 'no-store',
         signal,
       });
-      if (!res.ok) return null;
-      return (await res.json()) as EdnsResponse;
+      if (!res.ok) return;
+      const item = (await res.json()) as EdnsResponse;
+      if (!item?.dns?.ip) return;
+
+      completed += 1;
+      const ip = item.dns.ip.trim();
+      const geo = item.dns.geo?.trim() ?? '';
+      const existing = byIp.get(ip);
+      if (existing) {
+        existing.hits += 1;
+      } else {
+        const { country, provider } = parseGeoLabel(geo);
+        byIp.set(ip, { ip, geo, country, provider, hits: 1 });
+      }
+      if (!ednsSubnet && item.edns?.ip) {
+        ednsSubnet = {
+          ip: item.edns.ip.trim(),
+          geo: item.edns.geo?.trim() ?? '',
+        };
+      }
+      // Stream partial results immediately as the first probe resolves
+      onProgress?.(buildReport());
     } catch (err) {
       if ((err as Error).name === 'AbortError') throw err;
-      return null;
     }
   });
 
-  const settled = await Promise.all(requests);
-  const byIp = new Map<string, DnsResolverInfo>();
-  let ednsSubnet: { ip: string; geo: string } | null = null;
-
-  for (const item of settled) {
-    if (!item?.dns?.ip) continue;
-    const ip = item.dns.ip.trim();
-    const geo = item.dns.geo?.trim() ?? '';
-    const existing = byIp.get(ip);
-    if (existing) {
-      existing.hits += 1;
-    } else {
-      const { country, provider } = parseGeoLabel(geo);
-      byIp.set(ip, { ip, geo, country, provider, hits: 1 });
-    }
-    if (!ednsSubnet && item.edns?.ip) {
-      ednsSubnet = {
-        ip: item.edns.ip.trim(),
-        geo: item.edns.geo?.trim() ?? '',
-      };
-    }
-  }
-
+  await Promise.all(requests);
   if (byIp.size === 0) return null;
 
-  const resolvers = [...byIp.values()].sort((a, b) => b.hits - a.hits);
   return {
-    resolvers,
-    ednsSubnet,
+    ...buildReport(),
     probesSent: probes,
-    source: 'edns.ip-api.com',
-    testedAt: Date.now(),
   };
 }
 
@@ -200,9 +237,10 @@ async function runBashWsFallback(
  */
 export async function runDnsLeakTest(
   signal?: AbortSignal,
+  onProgress?: (partial: DnsLeakReport) => void,
 ): Promise<DnsLeakReport> {
-  const probes = 6;
-  const primary = await runEdnsIpApiTest(probes, signal);
+  const probes = 4;
+  const primary = await runEdnsIpApiTest(probes, signal, onProgress);
   if (primary) return primary;
 
   if (signal?.aborted) {

@@ -4,8 +4,9 @@ export type MapTheme = 'light' | 'dark';
 
 const LIGHT_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const DARK_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
-const STYLE_CACHE_PREFIX = 'iplookup_mapstyle_v1_';
-const STYLE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const STYLE_CACHE_PREFIX = 'iplookup_mapstyle_v2_';
+const STYLE_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const IS_STATIC_BUILD = typeof __STATIC_BUILD__ !== 'undefined' && __STATIC_BUILD__;
 
 const cachedStyles: Partial<Record<MapTheme, StyleSpecification>> = {};
 
@@ -85,6 +86,22 @@ function writeCachedStyleToStorage(theme: MapTheme, style: StyleSpecification): 
 }
 
 async function fetchAndCacheStyle(theme: MapTheme): Promise<StyleSpecification | null> {
+  // On Cloudflare Workers, fetch the pre-customized, TileJSON-inlined style from our same-origin
+  // L1/L2 edge cache (eliminates both the cross-origin style fetch AND the serial /planet TileJSON hop).
+  if (!IS_STATIC_BUILD) {
+    try {
+      const edgeRes = await fetch(`/api/map-style/${theme}`);
+      if (edgeRes.ok) {
+        const styled = (await edgeRes.json()) as StyleSpecification;
+        cachedStyles[theme] = styled;
+        writeCachedStyleToStorage(theme, styled);
+        return styled;
+      }
+    } catch {
+      // Fall through to direct OpenFreeMap fetch
+    }
+  }
+
   const url = theme === 'dark' ? DARK_STYLE_URL : LIGHT_STYLE_URL;
   try {
     const res = await fetch(url);

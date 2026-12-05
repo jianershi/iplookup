@@ -20,6 +20,7 @@
   "dependencies": {
     "lucide-react": "^1.82.0",
     "maplibre-gl": "^6.20.0",
+    "preact": "^11.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
