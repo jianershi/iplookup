@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { DnsLeakReport, DualStackIps } from '../lib/diagnostics';
 import { sameIp } from '../lib/lookup';
+import { countriesMatch } from '../lib/networkPolicy';
 
 export interface DnsDiagnosticsProps {
   dualStack: DualStackIps | null;
@@ -26,38 +27,6 @@ export interface DnsDiagnosticsProps {
 interface DnsLeakViewProps extends DnsDiagnosticsProps {
   embedded?: boolean;
   mobileExpanded?: boolean;
-}
-
-const regionNames =
-  typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
-    ? new Intl.DisplayNames(['en'], { type: 'region' })
-    : null;
-
-function normalizeCountry(value: string): string {
-  const trimmed = value.trim();
-  if (/^[a-zA-Z]{2}$/.test(trimmed) && regionNames) {
-    try {
-      const expanded = regionNames.of(trimmed.toUpperCase());
-      if (expanded) return expanded.toLowerCase();
-    } catch {
-      // Fall through to string normalization
-    }
-  }
-  return trimmed
-    .toLowerCase()
-    .replace(/^usa$/, 'united states')
-    .replace(/^uk$/, 'united kingdom')
-    .replace(/^south korea$/, 'korea')
-    .replace(/^republic of korea$/, 'korea')
-    .replace(/^hong kong sar china$/, 'hong kong')
-    .trim();
-}
-
-function countriesMatch(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return true;
-  const na = normalizeCountry(a);
-  const nb = normalizeCountry(b);
-  return na === nb || na.includes(nb) || nb.includes(na);
 }
 
 export function DnsLeakView({

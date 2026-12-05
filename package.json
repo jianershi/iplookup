@@ -15,6 +15,7 @@
     "build:static": "STATIC_BUILD=1 tsc -b && STATIC_BUILD=1 vite build",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler deploy",
+    "test": "vitest run",
     "typecheck": "tsc -b"
   },
   "dependencies": {
@@ -31,9 +32,11 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "fast-check": "^4.11.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
+    "vitest": "^5.1.2",
     "wrangler": "^4.169.0"
   }
 }

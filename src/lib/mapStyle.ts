@@ -10,7 +10,7 @@ const IS_STATIC_BUILD = typeof __STATIC_BUILD__ !== 'undefined' && __STATIC_BUIL
 
 const cachedStyles: Partial<Record<MapTheme, StyleSpecification>> = {};
 
-function customizeLightStyle(style: StyleSpecification): StyleSpecification {
+export function customizeLightStyle(style: StyleSpecification): StyleSpecification {
   if (Array.isArray(style.layers)) {
     for (const layer of style.layers) {
       const id = layer.id.toLowerCase();
@@ -37,7 +37,7 @@ function customizeLightStyle(style: StyleSpecification): StyleSpecification {
   return style;
 }
 
-function customizeDarkStyle(style: StyleSpecification): StyleSpecification {
+export function customizeDarkStyle(style: StyleSpecification): StyleSpecification {
   if (Array.isArray(style.layers)) {
     for (const layer of style.layers) {
       const id = layer.id.toLowerCase();

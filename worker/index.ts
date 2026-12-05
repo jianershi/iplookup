@@ -11,7 +11,7 @@ const MAP_STYLE_TTL_MS = 60 * 60 * 1000;
 const l1MapStyleCache = new Map<string, { body: string; expiresAt: number }>();
 let latestPlanetTileTemplate: string | null = null;
 
-function applyCustomPalette(style: Record<string, unknown>, theme: 'light' | 'dark'): void {
+export function applyCustomPalette(style: Record<string, unknown>, theme: 'light' | 'dark'): void {
   const layers = style.layers;
   if (!Array.isArray(layers)) return;
   for (const rawLayer of layers) {
@@ -177,7 +177,7 @@ function setInL1(key: string, result: IpLookupResult): void {
   l1LookupCache.set(key, { result, expiresAt: Date.now() + L1_CACHE_TTL_MS });
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -186,7 +186,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function renderSsrShell(data: IpLookupResult): string {
+export function renderSsrShell(data: IpLookupResult): string {
   const locationParts = [data.city, data.region, data.country].filter(Boolean);
   const locationLine = locationParts.length > 0 ? locationParts.join(', ') : 'Unknown location';
   const ispText = data.isp || data.org || '—';
@@ -254,7 +254,7 @@ function isIpAddress(value: string): boolean {
   return value.includes(':') && IPV6_REGEX.test(value);
 }
 
-function isLocalOrPrivateIp(ip: string): boolean {
+export function isLocalOrPrivateIp(ip: string): boolean {
   if (!ip) return true;
   if (ip === '::1' || ip === '127.0.0.1' || ip === 'localhost') return true;
   if (ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('127.')) return true;
@@ -265,7 +265,7 @@ function isLocalOrPrivateIp(ip: string): boolean {
   return false;
 }
 
-function sanitizeTarget(raw: string): string {
+export function sanitizeTarget(raw: string): string {
   let cleaned = decodeURIComponent(raw).trim();
   // Strip protocol if someone pastes a URL
   cleaned = cleaned.replace(/^https?:\/\//i, '');
@@ -354,7 +354,7 @@ const CONTINENT_NAMES: Record<string, string> = {
 
 const regionDisplayNames = new Intl.DisplayNames(['en'], { type: 'region' });
 
-function countryCodeToName(code: string | null): string | null {
+export function countryCodeToName(code: string | null): string | null {
   if (!code) return null;
   const upper = code.trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(upper)) return code;
@@ -651,7 +651,7 @@ function rejectNull(promise: Promise<IpLookupResult | null>): Promise<IpLookupRe
 
 const HEDGE_DELAY_MS = 200;
 
-async function lookupIpUpstream(ip: string, query: string, env: Env): Promise<IpLookupResult | null> {
+export async function lookupIpUpstream(ip: string, query: string, env: Env): Promise<IpLookupResult | null> {
   if (env.IPINFO_TOKEN) {
     const r = await fetchFromIpInfo(ip, env.IPINFO_TOKEN, query);
     if (r) return r;
