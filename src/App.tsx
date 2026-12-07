@@ -28,6 +28,7 @@ import {
   evaluateNetworkReturn,
   isOwnIpResult,
   pickReconciledIp,
+  type SelfIpInfo,
 } from './lib/networkPolicy';
 import type { IpLookupResult } from './lib/types';
 
@@ -100,6 +101,14 @@ export default function App() {
   const [selfCountry, setSelfCountry] = useState<string | null>(
     initialBootstrap?.country ?? null,
   );
+  const [selfIp, setSelfIp] = useState<SelfIpInfo | null>(() =>
+    initialBootstrap?.ip
+      ? {
+          ip: initialBootstrap.ip,
+          type: initialBootstrap.ip.includes(':') ? 'IPv6' : 'IPv4',
+        }
+      : null,
+  );
   const [dnsReport, setDnsReport] = useState<DnsLeakReport | null>(null);
   const [dnsTesting, setDnsTesting] = useState(false);
   const [dnsError, setDnsError] = useState<string | null>(null);
@@ -110,6 +119,7 @@ export default function App() {
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
   const dualStackRef = useRef<DualStackIps | null>(null);
+  const selfIpRef = useRef<SelfIpInfo | null>(selfIp);
   const dragStateRef = useRef<{
     startY: number;
     startTime: number;
@@ -118,6 +128,7 @@ export default function App() {
     isGrabHandle: boolean;
   } | null>(null);
   dualStackRef.current = dualStack;
+  selfIpRef.current = selfIp;
 
   // Sync Tailwind dark class and persist theme choice
   useEffect(() => {
@@ -151,11 +162,15 @@ export default function App() {
         const data = await lookupIp(cleanTarget || undefined, controller.signal);
         if (controller.signal.aborted) return;
         setResult(data);
-        if (!cleanTarget && data.country) {
-          setSelfCountry(data.country);
+        if (!cleanTarget) {
+          setSelfIp({ ip: data.ip, type: data.ip.includes(':') ? 'IPv6' : 'IPv4' });
+          if (data.country) {
+            setSelfCountry(data.country);
+          }
         }
         const isSelfLookup =
           !cleanTarget ||
+          sameIp(cleanTarget, selfIpRef.current?.ip) ||
           sameIp(cleanTarget, dualStackRef.current?.ipv4) ||
           sameIp(cleanTarget, dualStackRef.current?.ipv6);
         setInputValue(isSelfLookup ? '' : cleanTarget);
@@ -216,7 +231,7 @@ export default function App() {
     }
   }, []);
 
-  const isOwnIp = isOwnIpResult(result, dualStack);
+  const isOwnIp = isOwnIpResult(result, dualStack, selfIp);
 
   // Reconcile stale Cloudflare HTTP/3 QUIC connection-migrated IPs after Cellular <-> Wi-Fi handoff:
   // Only run when Cloudflare Edge may have served the lookup over HTTP/3 (QUIC) on a reload or manual
@@ -280,6 +295,10 @@ export default function App() {
       .then((freshData) => {
         if (cancelled) return;
         setResult({ ...freshData, isSelf: true, query: freshData.ip });
+        setSelfIp({
+          ip: freshData.ip,
+          type: freshData.ip.includes(':') ? 'IPv6' : 'IPv4',
+        });
         if (freshData.country) setSelfCountry(freshData.country);
         setRecenterSignal((n) => n + 1);
         void triggerDnsLeakTest();
@@ -327,6 +346,10 @@ export default function App() {
         if (decision.nextIp) {
           const freshData = await lookupIp(decision.nextIp);
           setResult({ ...freshData, isSelf: true, query: freshData.ip });
+          setSelfIp({
+            ip: freshData.ip,
+            type: freshData.ip.includes(':') ? 'IPv6' : 'IPv4',
+          });
           if (freshData.country) setSelfCountry(freshData.country);
           setRecenterSignal((n) => n + 1);
         }
@@ -1019,6 +1042,7 @@ export default function App() {
                           ? {
                               dualStack,
                               dualStackLoading,
+                              selfIp,
                               report: dnsReport,
                               testing: dnsTesting,
                               error: dnsError,
@@ -1034,6 +1058,7 @@ export default function App() {
                     <DnsLeakView
                       dualStack={dualStack}
                       dualStackLoading={dualStackLoading}
+                      selfIp={selfIp}
                       report={dnsReport}
                       testing={dnsTesting}
                       error={dnsError}

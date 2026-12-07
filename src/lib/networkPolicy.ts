@@ -46,18 +46,63 @@ export function countriesMatch(
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
+export interface SelfIpInfo {
+  ip: string;
+  type: 'IPv4' | 'IPv6';
+}
+
+export interface DualStackDisplay {
+  ipv4: string | null;
+  ipv6: string | null;
+  alternateIpv4: string | null;
+  alternateIpv6: string | null;
+}
+
+/**
+ * Resolves the primary IPv4 / IPv6 cards and any alternate (split-tunnel / multi-IP proxy)
+ * egress address detected by external dual-stack probes.
+ * - Normal networks: primary card matches the probe IP and `alternateIpv4`/`alternateIpv6` are null.
+ * - Multi-IP proxies (e.g. Zscaler): primary IPv4 stays consistent with the visitor's active edge IP
+ *   (so it highlights cleanly), while the differing probe IP is surfaced as `alternateIpv4`.
+ */
+export function resolveDualStackDisplay(
+  selfIp: SelfIpInfo | null | undefined,
+  dualStack: DualStackIps | null,
+): DualStackDisplay {
+  let ipv4 = dualStack?.ipv4 ?? null;
+  let ipv6 = dualStack?.ipv6 ?? null;
+  let alternateIpv4: string | null = null;
+  let alternateIpv6: string | null = null;
+
+  if (selfIp?.type === 'IPv4') {
+    if (ipv4 && !sameIp(selfIp.ip, ipv4)) {
+      alternateIpv4 = ipv4;
+    }
+    ipv4 = selfIp.ip;
+  } else if (selfIp?.type === 'IPv6') {
+    if (ipv6 && !sameIp(selfIp.ip, ipv6)) {
+      alternateIpv6 = ipv6;
+    }
+    ipv6 = selfIp.ip;
+  }
+
+  return { ipv4, ipv6, alternateIpv4, alternateIpv6 };
+}
+
 /**
  * Determines whether the currently displayed lookup result belongs to the visitor's own connection.
- * Uses `result.isSelf` first so multi-IP corporate proxies (e.g. Zscaler) still recognize My IP
- * even when dual-stack probes exit through a different egress IP.
+ * Uses `result.isSelf` and `selfIp` so multi-IP corporate proxies (e.g. Zscaler) still recognize
+ * My IP even when dual-stack probes exit through a different egress IP or the user toggles between them.
  */
 export function isOwnIpResult(
   result: IpLookupResult | null,
   dualStack: DualStackIps | null,
+  selfIp?: SelfIpInfo | null,
 ): boolean {
   return Boolean(
     result &&
       (result.isSelf ||
+        sameIp(result.ip, selfIp?.ip) ||
         sameIp(result.ip, dualStack?.ipv4) ||
         sameIp(result.ip, dualStack?.ipv6)),
   );

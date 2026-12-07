@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowLeftRight,
   CheckCircle2,
   Loader2,
   RefreshCw,
@@ -10,11 +11,16 @@ import {
 } from 'lucide-react';
 import type { DnsLeakReport, DualStackIps } from '../lib/diagnostics';
 import { sameIp } from '../lib/lookup';
-import { countriesMatch } from '../lib/networkPolicy';
+import {
+  countriesMatch,
+  resolveDualStackDisplay,
+  type SelfIpInfo,
+} from '../lib/networkPolicy';
 
 export interface DnsDiagnosticsProps {
   dualStack: DualStackIps | null;
   dualStackLoading: boolean;
+  selfIp?: SelfIpInfo | null;
   report: DnsLeakReport | null;
   testing: boolean;
   error: string | null;
@@ -32,6 +38,7 @@ interface DnsLeakViewProps extends DnsDiagnosticsProps {
 export function DnsLeakView({
   dualStack,
   dualStackLoading,
+  selfIp,
   report,
   testing,
   error,
@@ -61,8 +68,13 @@ export function DnsLeakView({
   const hasEcsLeak = Boolean(report?.ednsSubnet);
   const hasWarning = hasEcsLeak || countryMismatch || multiCountry;
 
-  const isIpv4Active = sameIp(activeIp, dualStack?.ipv4);
-  const isIpv6Active = sameIp(activeIp, dualStack?.ipv6);
+  const display = resolveDualStackDisplay(selfIp, dualStack);
+  const isIpv4Active = sameIp(activeIp, display.ipv4);
+  const isIpv6Active = sameIp(activeIp, display.ipv6);
+  const alternateEntries = [
+    display.alternateIpv4 ? { label: 'Alternate / split-tunnel IPv4', ip: display.alternateIpv4 } : null,
+    display.alternateIpv6 ? { label: 'Alternate / split-tunnel IPv6', ip: display.alternateIpv6 } : null,
+  ].filter((item): item is { label: string; ip: string } => item !== null);
 
   const content = (
     <>
@@ -81,13 +93,13 @@ export function DnsLeakView({
         <div className="mt-2 grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            disabled={!dualStack?.ipv4}
+            disabled={!display.ipv4}
             onClick={() => {
-              if (dualStack?.ipv4) onSelectIp(dualStack.ipv4);
+              if (display.ipv4) onSelectIp(display.ipv4);
             }}
-            title={dualStack?.ipv4 ? `Look up ${dualStack.ipv4}` : undefined}
+            title={display.ipv4 ? `Look up ${display.ipv4}` : undefined}
             className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
-              dualStack?.ipv4
+              display.ipv4
                 ? isIpv4Active
                   ? 'cursor-pointer bg-accent text-white shadow-xs'
                   : 'cursor-pointer bg-white/85 text-slate-800 hover:bg-sky-50 hover:ring-1 hover:ring-sky-300/80 dark:bg-slate-800/75 dark:text-slate-100 dark:hover:bg-slate-700/80 dark:hover:ring-sky-500/40'
@@ -102,19 +114,19 @@ export function DnsLeakView({
               IPv4
             </div>
             <div className="mt-0.5 truncate font-mono text-xs font-medium">
-              {dualStack?.ipv4 ?? (dualStackLoading ? 'Checking...' : 'Not detected')}
+              {display.ipv4 ?? (dualStackLoading ? 'Checking...' : 'Not detected')}
             </div>
           </button>
 
           <button
             type="button"
-            disabled={!dualStack?.ipv6}
+            disabled={!display.ipv6}
             onClick={() => {
-              if (dualStack?.ipv6) onSelectIp(dualStack.ipv6);
+              if (display.ipv6) onSelectIp(display.ipv6);
             }}
-            title={dualStack?.ipv6 ? `Look up ${dualStack.ipv6}` : undefined}
+            title={display.ipv6 ? `Look up ${display.ipv6}` : undefined}
             className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
-              dualStack?.ipv6
+              display.ipv6
                 ? isIpv6Active
                   ? 'cursor-pointer bg-accent text-white shadow-xs'
                   : 'cursor-pointer bg-white/85 text-slate-800 hover:bg-sky-50 hover:ring-1 hover:ring-sky-300/80 dark:bg-slate-800/75 dark:text-slate-100 dark:hover:bg-slate-700/80 dark:hover:ring-sky-500/40'
@@ -129,10 +141,44 @@ export function DnsLeakView({
               IPv6
             </div>
             <div className="mt-0.5 truncate font-mono text-xs font-medium">
-              {dualStack?.ipv6 ?? (dualStackLoading ? 'Checking...' : 'Not detected')}
+              {display.ipv6 ?? (dualStackLoading ? 'Checking...' : 'Not detected')}
             </div>
           </button>
         </div>
+
+        {/* Multi-IP proxy / split-tunnel egress row (only shown when dual-stack probe exits on a different IP) */}
+        {alternateEntries.length > 0 ? (
+          <div className="mt-1.5 space-y-1.5">
+            {alternateEntries.map((alt) => {
+              const isAltActive = sameIp(activeIp, alt.ip);
+              return (
+                <button
+                  key={alt.ip}
+                  type="button"
+                  onClick={() => onSelectIp(alt.ip)}
+                  title={`Detected via secondary IP probe (split-tunnel or multi-IP proxy). Click to look up ${alt.ip}`}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                    isAltActive
+                      ? 'bg-accent text-white shadow-xs'
+                      : 'bg-white/75 text-slate-700 hover:bg-sky-50 hover:ring-1 hover:ring-sky-300/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/80 dark:hover:ring-sky-500/40'
+                  }`}
+                >
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider ${
+                      isAltActive ? 'text-sky-100' : 'text-slate-400'
+                    }`}
+                  >
+                    <ArrowLeftRight className="h-3 w-3 shrink-0" />
+                    {alt.label}
+                  </span>
+                  <span className="truncate font-mono text-xs font-medium">
+                    {alt.ip}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       {/* DNS Leak Test */}

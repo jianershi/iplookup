@@ -7,6 +7,7 @@ import {
   isOwnIpResult,
   normalizeCountry,
   pickReconciledIp,
+  resolveDualStackDisplay,
 } from '../src/lib/networkPolicy';
 import { lookupIp, sameIp, sanitizeInput } from '../src/lib/lookup';
 import { detectDualStackIps, runDnsLeakTest, type DnsLeakReport } from '../src/lib/diagnostics';
@@ -482,6 +483,54 @@ describe('Bug #11: Client input sanitization & sameIp equivalence relation', () 
         expect(sameIp(a, b)).toBe(sameIp(b, a));
         expect(sameIp(a, null)).toBe(false);
         expect(sameIp(null, null)).toBe(false);
+      }),
+    );
+  });
+});
+
+describe('Bug #13: Split-tunnel / multi-IP proxy primary IPv4 highlight & labeled alternate egress', () => {
+  it('always displays selfIp in the primary IPv4/IPv6 box (matching header) and exposes differing probe IP as alternate', () => {
+    fc.assert(
+      fc.property(publicIpv4Arb, publicIpv4Arb, (edgeV4, probeV4) => {
+        const display = resolveDualStackDisplay(
+          { ip: edgeV4, type: 'IPv4' },
+          { ipv4: probeV4, ipv6: null },
+        );
+        // Primary IPv4 box ALWAYS matches the visitor's active edge IP (so it highlights cleanly)
+        expect(display.ipv4).toBe(edgeV4);
+        expect(display.ipv6).toBeNull();
+        expect(display.alternateIpv6).toBeNull();
+
+        if (sameIp(edgeV4, probeV4)) {
+          // Normal network: no extra alternate row
+          expect(display.alternateIpv4).toBeNull();
+        } else {
+          // Multi-IP proxy / split-tunnel (e.g. Zscaler): alternate row surfaces the differing probe IP
+          expect(display.alternateIpv4).toBe(probeV4);
+          // Clicking back to edgeV4 still counts as own IP even when result.isSelf is false
+          expect(
+            isOwnIpResult(
+              makeResult({ ip: edgeV4, isSelf: false }),
+              { ipv4: probeV4, ipv6: null },
+              { ip: edgeV4, type: 'IPv4' },
+            ),
+          ).toBe(true);
+        }
+      }),
+    );
+  });
+
+  it('produces zero alternate rows on normal dual-stack networks where selfIp matches either dualStack address', () => {
+    fc.assert(
+      fc.property(publicIpv4Arb, publicIpv6Arb, fc.boolean(), (v4, v6, selfIsV6) => {
+        const selfIp = selfIsV6
+          ? { ip: v6, type: 'IPv6' as const }
+          : { ip: v4, type: 'IPv4' as const };
+        const display = resolveDualStackDisplay(selfIp, { ipv4: v4, ipv6: v6 });
+        expect(display.ipv4).toBe(v4);
+        expect(display.ipv6).toBe(v6);
+        expect(display.alternateIpv4).toBeNull();
+        expect(display.alternateIpv6).toBeNull();
       }),
     );
   });
