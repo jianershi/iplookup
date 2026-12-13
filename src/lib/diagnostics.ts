@@ -69,9 +69,17 @@ async function fetchSingleStackIp(
  */
 export async function detectDualStackIps(
   signal?: AbortSignal,
+  onProgress?: (partial: DualStackIps) => void,
 ): Promise<DualStackIps> {
   const bust = Date.now();
-  const [ipv4, ipv6] = await Promise.all([
+  const ips: DualStackIps = { ipv4: null, ipv6: null };
+  const report = (family: keyof DualStackIps) => (ip: string | null) => {
+    if (!ip || signal?.aborted) return;
+    ips[family] = ip;
+    onProgress?.({ ...ips });
+  };
+
+  await Promise.all([
     fetchSingleStackIp(
       [
         `https://api4.ipify.org?format=json&_=${bust}`,
@@ -79,7 +87,7 @@ export async function detectDualStackIps(
       ],
       3500,
       signal,
-    ),
+    ).then(report('ipv4')),
     fetchSingleStackIp(
       [
         `https://api6.ipify.org?format=json&_=${bust}`,
@@ -87,9 +95,9 @@ export async function detectDualStackIps(
       ],
       2500,
       signal,
-    ),
+    ).then(report('ipv6')),
   ]);
-  return { ipv4, ipv6 };
+  return ips;
 }
 
 function parseGeoLabel(geo: string): { country: string | null; provider: string | null } {

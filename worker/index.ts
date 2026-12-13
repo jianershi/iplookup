@@ -187,7 +187,7 @@ export function escapeHtml(value: string): string {
 }
 
 export function renderSsrShell(data: IpLookupResult): string {
-  const locationParts = [data.city, data.region, data.country].filter(Boolean);
+  const locationParts = [...new Set([data.city, data.region, data.country].filter(Boolean))];
   const locationLine = locationParts.length > 0 ? locationParts.join(', ') : 'Unknown location';
   const ispText = data.isp || data.org || '—';
   const asnText = data.asn ? `AS${data.asn}` : '—';
@@ -197,48 +197,32 @@ export function renderSsrShell(data: IpLookupResult): string {
       : '—';
   const tzText = data.timezone || '—';
 
+  // This card must work even when neither the stylesheet nor JavaScript arrives.
   return `
-    <div class="relative h-dvh w-screen overflow-hidden select-none bg-[#f4f5f4] dark:bg-[#0f141c]">
-      <header class="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4">
-        <div class="pointer-events-auto">
-          <div class="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/85 px-3.5 text-xs font-medium text-slate-700 shadow-lg shadow-slate-900/5 ring-1 ring-inset ring-white/60 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/85 dark:text-slate-200 dark:ring-white/10">
-            <span class="h-2.5 w-2.5 rounded-full bg-sky-500"></span>
-            <span>My IP</span>
-          </div>
-        </div>
-      </header>
-      <aside class="pointer-events-auto fixed z-20 flex flex-col overflow-hidden bottom-0 inset-x-0 max-h-[82dvh] rounded-t-3xl border-t border-slate-200/85 bg-white/94 shadow-[0_-12px_36px_rgba(15,23,42,0.12)] backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-900/94 md:inset-x-auto md:bottom-4 md:right-4 md:w-[420px] md:max-w-[calc(100vw-2rem)] md:rounded-2xl md:border md:bg-white/88 md:shadow-2xl md:shadow-slate-900/12 md:ring-1 md:ring-inset md:ring-white/60 md:dark:bg-slate-900/88 md:dark:ring-white/10">
-        <div class="flex w-full items-center justify-center py-2.5 md:hidden">
-          <span class="h-1 w-10 rounded-full bg-slate-300/90 dark:bg-slate-600/90"></span>
-        </div>
-        <div class="px-4 pb-3 md:px-4 md:pt-4">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="font-mono text-lg font-semibold tracking-tight text-slate-900 sm:text-xl dark:text-white">${escapeHtml(data.ip)}</div>
-              <div class="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">${escapeHtml(locationLine)}</div>
-            </div>
-          </div>
-        </div>
-        <div class="hidden border-t border-slate-200/75 px-4 py-3 text-xs md:block dark:border-slate-800/80">
-          <div class="grid grid-cols-2 gap-2">
-            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
-              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">ISP / Org</div>
-              <div class="mt-0.5 truncate font-medium text-slate-800 dark:text-slate-100">${escapeHtml(ispText)}</div>
-            </div>
-            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
-              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">ASN</div>
-              <div class="mt-0.5 truncate font-mono font-medium text-slate-800 dark:text-slate-100">${escapeHtml(asnText)}</div>
-            </div>
-            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
-              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">Coordinates</div>
-              <div class="mt-0.5 truncate font-mono font-medium text-slate-800 dark:text-slate-100">${escapeHtml(coordsText)}</div>
-            </div>
-            <div class="rounded-xl bg-slate-900/[0.03] px-3 py-2 dark:bg-white/[0.04]">
-              <div class="text-[10px] font-medium uppercase tracking-wider text-slate-400">Timezone</div>
-              <div class="mt-0.5 truncate font-medium text-slate-800 dark:text-slate-100">${escapeHtml(tzText)}</div>
-            </div>
-          </div>
-        </div>
+    <style>
+      .ip-preview{position:fixed;inset:0;background:#f4f5f4;color:#0f172a;font:14px/1.45 system-ui,sans-serif;--card:white;--muted:#475569}
+      .dark .ip-preview{background:#0f141c;color:#f1f5f9;--card:#0f172a;--muted:#cbd5e1}
+      .ip-preview a,.ip-preview aside{position:absolute;color:inherit;background:var(--card);box-shadow:0 6px 30px #0f172a14}
+      .ip-preview a{left:12px;top:max(12px,env(safe-area-inset-top));padding:9px 16px;border-radius:22px;text-decoration:none;font-size:12px}
+      .ip-preview a::before{content:"↻";color:#039dfc;margin-right:6px}
+      .ip-preview aside{box-sizing:border-box;bottom:0;left:0;right:0;padding:20px 16px calc(20px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;overflow-wrap:anywhere;max-height:82%;overflow:auto}
+      .ip-preview strong{display:block;font:600 18px/1.35 ui-monospace,monospace;-webkit-user-select:all;user-select:all}
+      .ip-preview dl{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0 0}
+      .ip-preview dt{color:var(--muted);text-transform:uppercase;font-size:11px}
+      .ip-preview dd{margin:2px 0 0;font-size:13px}
+      @media(min-width:768px){.ip-preview aside{left:auto;right:16px;bottom:16px;width:436px;border-radius:16px}}
+    </style>
+    <div class="ip-preview">
+      <a href="/" aria-label="Refresh my IP">My IP</a>
+      <aside>
+        <strong>${escapeHtml(data.ip)}</strong>
+        ${escapeHtml(locationLine)}
+        <dl>
+          <div><dt>ISP / Org</dt><dd>${escapeHtml(ispText)}</dd></div>
+          <div><dt>ASN</dt><dd>${escapeHtml(asnText)}</dd></div>
+          <div><dt>Coordinates</dt><dd>${escapeHtml(coordsText)}</dd></div>
+          <div><dt>Timezone</dt><dd>${escapeHtml(tzText)}</dd></div>
+        </dl>
       </aside>
     </div>`;
 }
@@ -904,9 +888,27 @@ export default {
             );
           },
         })
+        // WebKit can postpone the first paint of a small document while CSS
+        // is pending. Give the self-contained IP card one frame before loading it.
+        .on('link[rel="stylesheet"][href^="/assets/"]', {
+          element(el) {
+            el.setAttribute('disabled', '');
+            el.setAttribute('data-css-pending', '');
+          },
+        })
         .on('#root', {
           element(el) {
             el.setInnerContent(ssrShell, { html: true });
+            el.after(
+              `<script>requestAnimationFrame(() => requestAnimationFrame(() => {
+                const css = document.querySelector('link[data-css-pending]');
+                if (css) {
+                  css.addEventListener('load', () => css.removeAttribute('data-css-pending'), { once: true });
+                  css.disabled = false;
+                }
+              }));</script>`,
+              { html: true },
+            );
           },
         })
         .transform(new Response(htmlRes.body, { status: htmlRes.status, headers }));

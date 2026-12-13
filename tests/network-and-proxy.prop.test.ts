@@ -340,6 +340,37 @@ describe('Bug #3: Multi-IP corporate proxy (Zscaler) vs iOS Safari HTTP/3 QUIC r
 });
 
 describe('Bug #6: iOS Safari double-QUIC Connection Migration trap in dual-stack probes', () => {
+  it.each(['ipv4', 'ipv6'] as const)('shows %s before a stalled second probe finishes', async (fast) => {
+    vi.stubGlobal('window', globalThis);
+    const slow = fast === 'ipv4' ? 'ipv6' : 'ipv4';
+    const addresses = { ipv4: '192.0.2.10', ipv6: '2001:db8::10' };
+    const delayed = Promise.withResolvers<Response>();
+    const first = Promise.withResolvers<unknown>();
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.includes(fast === 'ipv4' ? 'api4.' : 'api6.')
+        ? Response.json({ ip: addresses[fast] })
+        : delayed.promise,
+    );
+
+    const result = detectDualStackIps(undefined, first.resolve);
+    const partial = await first.promise;
+    expect(partial).toEqual({ [fast]: addresses[fast], [slow]: null });
+    delayed.resolve(Response.json({ ip: addresses[slow] }));
+    expect(await result).toEqual(addresses);
+    expect(partial).toEqual({ [fast]: addresses[fast], [slow]: null });
+  });
+
+  it('does not publish late results from a cancelled refresh', async () => {
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('fetch', async () => Response.json({ ip: '192.0.2.10' }));
+    const progress = vi.fn();
+    const controller = new AbortController();
+    const result = detectDualStackIps(controller.signal, progress);
+    controller.abort();
+    await result;
+    expect(progress).not.toHaveBeenCalled();
+  });
+
   it('uses strictly TCP-only endpoints (never icanhazip.com) with cache-busting & no-store, and falls back cleanly on primary failure', async () => {
     await fc.assert(
       fc.asyncProperty(

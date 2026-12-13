@@ -113,7 +113,7 @@ export function DnsLeakView({
             >
               IPv4
             </div>
-            <div className="mt-0.5 truncate font-mono text-xs font-medium">
+            <div className="mt-0.5 [overflow-wrap:anywhere] font-mono text-xs font-medium">
               {display.ipv4 ?? (dualStackLoading ? 'Checking...' : 'Not detected')}
             </div>
           </button>
@@ -140,7 +140,7 @@ export function DnsLeakView({
             >
               IPv6
             </div>
-            <div className="mt-0.5 truncate font-mono text-xs font-medium">
+            <div className="mt-0.5 [overflow-wrap:anywhere] font-mono text-xs font-medium">
               {display.ipv6 ?? (dualStackLoading ? 'Checking...' : 'Not detected')}
             </div>
           </button>
@@ -171,7 +171,7 @@ export function DnsLeakView({
                     <ArrowLeftRight className="h-3 w-3 shrink-0" />
                     {alt.label}
                   </span>
-                  <span className="truncate font-mono text-xs font-medium">
+                  <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-medium">
                     {alt.ip}
                   </span>
                 </button>
@@ -283,7 +283,7 @@ export function DnsLeakView({
                     title={`Locate ${resolver.ip} on map`}
                   >
                     <div className="min-w-0">
-                      <div className="truncate font-mono text-xs font-medium">
+                      <div className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs font-medium">
                         {resolver.ip}
                       </div>
                       <div

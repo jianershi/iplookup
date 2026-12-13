@@ -1,3 +1,4 @@
+import { useErrorBoundary } from 'preact/hooks';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -23,7 +24,7 @@ import {
   type DualStackIps,
 } from './lib/diagnostics';
 import { lookupIp, sameIp, sanitizeInput } from './lib/lookup';
-import type { MapTheme } from './lib/mapStyle';
+import { getMapStyle, type MapStyle, type MapTheme } from './lib/mapStyle';
 import {
   evaluateNetworkReturn,
   isOwnIpResult,
@@ -33,6 +34,19 @@ import {
 import type { IpLookupResult } from './lib/types';
 
 const MapCanvas = lazy(() => import('./components/MapCanvas'));
+
+// A dropped chunk or unavailable WebGL must not take down IP diagnostics.
+function MapBoundary({ children }: { children: React.ReactNode }) {
+  const [error] = useErrorBoundary();
+  if (error) {
+    return (
+      <div role="status" className="fixed inset-x-0 top-24 text-center text-sm text-slate-500 dark:text-slate-400">
+        Map unavailable
+      </div>
+    );
+  }
+  return <Suspense fallback={null}>{children}</Suspense>;
+}
 
 type ViewMode = 'json' | 'details' | 'dns';
 type SheetDetent = 'collapsed' | 'half' | 'expanded';
@@ -84,6 +98,7 @@ function consumeInitialBootstrap(): IpLookupResult | null {
 export default function App() {
   const [initialBootstrap] = useState<IpLookupResult | null>(consumeInitialBootstrap);
   const [theme, setTheme] = useState<MapTheme>(getInitialTheme);
+  const [mapStyle, setMapStyle] = useState<MapStyle | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('details');
   const [sheetDetent, setSheetDetent] = useState<SheetDetent>('half');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -97,7 +112,10 @@ export default function App() {
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const [sheetHeight, setSheetHeight] = useState(0);
   const [dualStack, setDualStack] = useState<DualStackIps | null>(null);
-  const [dualStackLoading, setDualStackLoading] = useState(true);
+  // Only completed probes participate in network-change and QUIC reconciliation.
+  const [pendingIps, setPendingIps] = useState<DualStackIps | null>({ ipv4: null, ipv6: null });
+  const dualStackLoading = pendingIps !== null;
+  const displayIps = pendingIps ?? dualStack;
   const [selfCountry, setSelfCountry] = useState<string | null>(
     initialBootstrap?.country ?? null,
   );
@@ -129,6 +147,17 @@ export default function App() {
   } | null>(null);
   dualStackRef.current = dualStack;
   selfIpRef.current = selfIp;
+
+  // Fetch the selected style in parallel with the lazy MapLibre bundle.
+  useEffect(() => {
+    let cancelled = false;
+    void getMapStyle(theme).then((style) => {
+      if (!cancelled) setMapStyle(style);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [theme]);
 
   // Sync Tailwind dark class and persist theme choice
   useEffect(() => {
@@ -187,21 +216,23 @@ export default function App() {
     [],
   );
 
-  const refreshDualStack = useCallback(async (signal?: AbortSignal) => {
-    setDualStackLoading(true);
+  const dualStackAbortRef = useRef<AbortController | null>(null);
+  const refreshDualStack = useCallback(async () => {
+    dualStackAbortRef.current?.abort();
+    const controller = new AbortController();
+    dualStackAbortRef.current = controller;
+    setPendingIps({ ipv4: null, ipv6: null });
     try {
-      const ips = await detectDualStackIps(signal);
-      if (!signal?.aborted) setDualStack(ips);
+      const ips = await detectDualStackIps(controller.signal, setPendingIps);
+      if (!controller.signal.aborted) setDualStack(ips);
     } finally {
-      if (!signal?.aborted) setDualStackLoading(false);
+      if (!controller.signal.aborted) setPendingIps(null);
     }
   }, []);
 
-  // Run dual-stack ipify probes immediately on mount so QUIC handoff reconciliation finishes fast
   useEffect(() => {
-    const controller = new AbortController();
-    void refreshDualStack(controller.signal);
-    return () => controller.abort();
+    void refreshDualStack();
+    return () => dualStackAbortRef.current?.abort();
   }, [refreshDualStack]);
 
   const triggerDnsLeakTest = useCallback(async () => {
@@ -629,25 +660,18 @@ export default function App() {
   const isMobileExpanded = sheetDetent === 'expanded';
 
   return (
-    <div className="relative h-dvh w-screen overflow-hidden select-none">
-      {/* Full-bleed vector map (code-split so the 22 KB Preact UI mounts immediately over SSR) */}
-      <Suspense
-        fallback={
-          <div
-            className="fixed inset-0 h-full w-full bg-[#f4f5f4] dark:bg-[#0f141c]"
-            aria-hidden="true"
-          />
-        }
-      >
+    <div className="relative h-dvh w-screen overflow-hidden select-none bg-[#f4f5f4] dark:bg-[#0f141c]">
+      {/* Wait for the initial lookup before fetching tiles. Keep the map visible during later searches. */}
+      <MapBoundary>
         <MapCanvas
           latitude={result?.latitude ?? null}
           longitude={result?.longitude ?? null}
-          theme={theme}
+          mapStyle={loading && !result ? null : mapStyle}
           recenterSignal={recenterSignal}
           mobileBottomInset={sheetHeight}
           isDraggingSheet={isDraggingSheet}
         />
-      </Suspense>
+      </MapBoundary>
 
       {/* Top floating bar */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 px-3 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4">
@@ -793,7 +817,7 @@ export default function App() {
                     className="min-w-0 flex-1 cursor-pointer text-left transition hover:opacity-80"
                     title="Recenter map on pin"
                   >
-                    <div className="truncate font-mono text-[15px] font-semibold text-slate-900 dark:text-slate-100">
+                    <div className="[overflow-wrap:anywhere] font-mono text-[15px] font-semibold text-slate-900 dark:text-slate-100">
                       {result?.ip ?? (loading ? 'Locating...' : 'IP Lookup')}
                     </div>
                     {result && result.query !== result.ip ? (
@@ -949,7 +973,7 @@ export default function App() {
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left transition hover:opacity-80"
                       title="Recenter map on pin"
                     >
-                      <span className="truncate font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="[overflow-wrap:anywhere] font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {result.ip}
                       </span>
                     </button>
@@ -1040,7 +1064,7 @@ export default function App() {
                       ownIpDiagnostics={
                         isOwnIp
                           ? {
-                              dualStack,
+                              dualStack: displayIps,
                               dualStackLoading,
                               selfIp,
                               report: dnsReport,
@@ -1056,7 +1080,7 @@ export default function App() {
                     />
                   ) : (
                     <DnsLeakView
-                      dualStack={dualStack}
+                      dualStack={displayIps}
                       dualStackLoading={dualStackLoading}
                       selfIp={selfIp}
                       report={dnsReport}

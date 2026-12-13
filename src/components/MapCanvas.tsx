@@ -4,18 +4,20 @@ import {
   Map as MapLibreMap,
   Marker,
   NavigationControl,
+  clearPrewarmedResources,
+  prewarm,
   setWorkerUrl,
 } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import { getMapStyle, type MapTheme } from '../lib/mapStyle';
+import type { MapStyle } from '../lib/mapStyle';
 
 setWorkerUrl(maplibreWorkerUrl);
 
 interface MapCanvasProps {
   latitude: number | null;
   longitude: number | null;
-  theme: MapTheme;
+  mapStyle: MapStyle | null;
   recenterSignal: number;
   mobileBottomInset: number;
   isDraggingSheet: boolean;
@@ -54,7 +56,7 @@ function createPinElement(): HTMLElement {
 export function MapCanvas({
   latitude,
   longitude,
-  theme,
+  mapStyle,
   recenterSignal,
   mobileBottomInset,
   isDraggingSheet,
@@ -62,18 +64,10 @@ export function MapCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markerRef = useRef<Marker | null>(null);
-  const appliedThemeRef = useRef<MapTheme | null>(null);
-  const latestThemeRef = useRef<MapTheme>(theme);
-  const latestCoordsRef = useRef<{ lat: number | null; lon: number | null }>({
-    lat: latitude,
-    lon: longitude,
-  });
   const mobileInsetRef = useRef(mobileBottomInset);
   const flyingToFocusRef = useRef(false);
   const hasPositionedInitialRef = useRef(false);
 
-  latestThemeRef.current = theme;
-  latestCoordsRef.current = { lat: latitude, lon: longitude };
   mobileInsetRef.current = mobileBottomInset;
 
   const getCameraPadding = (insetOverride?: number) => {
@@ -130,71 +124,40 @@ export function MapCanvas({
     }
   };
 
-  // Initialize MapLibre instance once, starting directly at target coordinates when available
+  // Start the map worker while a deep link's first lookup or the style is pending.
+  // The real style is attached once ready, so no zoom-2 world tiles are fetched in between.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    let cancelled = false;
+    const needsPrewarm = !mapStyle;
+    if (needsPrewarm) prewarm();
+    const hasCoords = latitude != null && longitude != null;
+    const map = new MapLibreMap({
+      container,
+      center: hasCoords ? [longitude, latitude] : [0, 20],
+      zoom: hasCoords ? 12 : 2,
+      attributionControl: false,
+    });
 
-    const init = async () => {
-      const startTheme = latestThemeRef.current;
-      const style = await getMapStyle(startTheme);
-      if (cancelled || !containerRef.current) return;
-
-      const { lat: startLat, lon: startLon } = latestCoordsRef.current;
-      const hasInitialCoords = startLat != null && startLon != null;
-
-      const map = new MapLibreMap({
-        container: containerRef.current,
-        style,
-        center: hasInitialCoords ? [startLon, startLat] : [0, 20],
-        zoom: hasInitialCoords ? 12 : 2,
-        attributionControl: false,
-      });
-
-      map.addControl(
-        new AttributionControl({ compact: true }),
-        'bottom-left',
-      );
-
-      map.addControl(
-        new NavigationControl({ showCompass: false }),
-        'bottom-left',
-      );
-
-      appliedThemeRef.current = startTheme;
-      mapRef.current = map;
-
-      // Apply latest theme immediately if user toggled dark/light mode while init was loading
-      if (latestThemeRef.current !== startTheme) {
-        const nextTheme = latestThemeRef.current;
-        const nextStyle = await getMapStyle(nextTheme);
-        if (!cancelled && mapRef.current) {
-          appliedThemeRef.current = nextTheme;
-          mapRef.current.setStyle(nextStyle, { diff: false });
-        }
-      }
-
-      // Jump straight to initial coordinates with exact padding (no wasted zoom-2 world tiles or 1.1s delay)
-      const { lat, lon } = latestCoordsRef.current;
-      if (lat != null && lon != null) {
-        updateMarkerAndCamera(map, lat, lon, false);
-      }
-    };
-
-    void init();
+    map.addControl(new AttributionControl({ compact: true }), 'bottom-left');
+    map.addControl(new NavigationControl({ showCompass: false }), 'bottom-left');
+    mapRef.current = map;
 
     return () => {
-      cancelled = true;
       markerRef.current?.remove();
       markerRef.current = null;
-      mapRef.current?.remove();
+      map.remove();
       mapRef.current = null;
-      appliedThemeRef.current = null;
       hasPositionedInitialRef.current = false;
+      if (needsPrewarm) clearPrewarmedResources();
     };
   }, []);
+
+  // Use full style swaps for reliable WebGL updates on iOS Safari.
+  useEffect(() => {
+    if (mapStyle) mapRef.current?.setStyle(mapStyle, { diff: false });
+  }, [mapStyle]);
 
   // Update pin and camera when coordinates change (instant jump on very first position, smooth flyTo thereafter)
   useEffect(() => {
@@ -244,25 +207,6 @@ export function MapCanvas({
 
     return () => window.clearTimeout(timer);
   }, [mobileBottomInset, isDraggingSheet, latitude, longitude]);
-
-  // Switch map theme style dynamically with diff: false for reliable WebGL swaps on iOS Safari
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || appliedThemeRef.current === theme) return;
-
-    let cancelled = false;
-    const applyStyle = async () => {
-      const style = await getMapStyle(theme);
-      if (cancelled || !mapRef.current) return;
-      appliedThemeRef.current = theme;
-      mapRef.current.setStyle(style, { diff: false });
-    };
-    void applyStyle();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [theme]);
 
   return (
     <div

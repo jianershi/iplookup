@@ -18,6 +18,8 @@ class MockHtmlRewriter {
     selector: string;
     handler: {
       element?: (el: {
+        after: (content: string, opts?: { html?: boolean }) => void;
+        setAttribute: (key: string, value: string) => void;
         prepend: (content: string, opts?: { html?: boolean }) => void;
         setInnerContent: (content: string, opts?: { html?: boolean }) => void;
       }) => void;
@@ -28,6 +30,8 @@ class MockHtmlRewriter {
     selector: string,
     handler: {
       element?: (el: {
+        after: (content: string, opts?: { html?: boolean }) => void;
+        setAttribute: (key: string, value: string) => void;
         prepend: (content: string, opts?: { html?: boolean }) => void;
         setInnerContent: (content: string, opts?: { html?: boolean }) => void;
       }) => void;
@@ -47,10 +51,25 @@ class MockHtmlRewriter {
               out = out.replace('<head>', `<head>${content}`);
             },
             setInnerContent() {},
+            after() {},
+            setAttribute() {},
+          });
+        } else if (selector === 'link[rel="stylesheet"][href^="/assets/"]' && handler.element) {
+          handler.element({
+            prepend() {},
+            after() {},
+            setInnerContent() {},
+            setAttribute(key, value) {
+              out = out.replace('<link rel="stylesheet"', `<link rel="stylesheet" ${key}="${value}"`);
+            },
           });
         } else if (selector === '#root' && handler.element) {
           handler.element({
             prepend() {},
+            setAttribute() {},
+            after(content) {
+              out = out.replace('</body>', `${content}</body>`);
+            },
             setInnerContent(content) {
               out = out.replace('<div id="root"></div>', `<div id="root">${content}</div>`);
             },
@@ -135,7 +154,7 @@ describe('Bugs #4 & #5: Personalized Worker HTML never 304-caches, never 307-loo
                   return new Response(null, { status: 304 });
                 }
                 return new Response(
-                  '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
+                  '<!doctype html><html><head><link rel="stylesheet" href="/assets/index-test.css"></head><body><div id="root"></div></body></html>',
                   {
                     status: 200,
                     headers: {
@@ -188,7 +207,10 @@ describe('Bugs #4 & #5: Personalized Worker HTML never 304-caches, never 307-loo
 
           const html = await res.text();
           expect(html).toContain('window.__INITIAL_LOOKUP__=');
-          expect(html).toContain(clientIp);
+          expect(html).toContain(`<strong>${clientIp}</strong>`);
+          expect(html).toContain('data-css-pending=""');
+          expect(html).toContain('disabled=""');
+          expect(html).toContain('css.disabled = false');
         },
       ),
       { numRuns: 25 },

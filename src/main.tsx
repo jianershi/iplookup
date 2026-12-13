@@ -2,9 +2,20 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 
-const rootEl = document.getElementById('root')!;
-rootEl.textContent = '';
-createRoot(rootEl).render(<App />);
+function mountApp() {
+  const rootEl = document.getElementById('root')!;
+  rootEl.textContent = '';
+  createRoot(rootEl).render(<App />);
+}
+
+// Keep the Worker preview readable until the app can take over. On a failed
+// stylesheet download the preview still shows the IP and a working refresh link.
+const appCss = document.querySelector<HTMLLinkElement>('link[data-css-pending]');
+if (appCss) {
+  appCss.addEventListener('load', mountApp, { once: true });
+} else {
+  mountApp();
+}
 
 if ('serviceWorker' in navigator && (typeof __STATIC_BUILD__ === 'undefined' || !__STATIC_BUILD__)) {
   window.addEventListener('load', () => {

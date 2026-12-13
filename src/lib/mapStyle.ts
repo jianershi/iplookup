@@ -1,6 +1,7 @@
 import type { StyleSpecification } from 'maplibre-gl';
 
 export type MapTheme = 'light' | 'dark';
+export type MapStyle = StyleSpecification | string;
 
 const LIGHT_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 const DARK_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
@@ -121,9 +122,7 @@ async function fetchAndCacheStyle(theme: MapTheme): Promise<StyleSpecification |
  * Loads and caches OpenFreeMap vector styles for both light and dark themes.
  * Uses localStorage stale-while-revalidate so repeat visits resolve in 0ms.
  */
-export async function getMapStyle(
-  theme: MapTheme,
-): Promise<StyleSpecification | string> {
+export async function getMapStyle(theme: MapTheme): Promise<MapStyle> {
   const inMemory = cachedStyles[theme];
   if (inMemory) {
     return structuredClone(inMemory);
