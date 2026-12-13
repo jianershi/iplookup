@@ -67,6 +67,7 @@ export function DnsLeakView({
   const multiCountry = uniqueCountries.length > 1;
   const hasEcsLeak = Boolean(report?.ednsSubnet);
   const hasWarning = hasEcsLeak || countryMismatch || multiCountry;
+  const isPartial = Boolean(report && (testing || report.partial));
 
   const display = resolveDualStackDisplay(selfIp, dualStack);
   const isIpv4Active = sameIp(activeIp, display.ipv4);
@@ -220,11 +221,17 @@ export function DnsLeakView({
               className={`flex items-start gap-2 rounded-lg px-2.5 py-2 text-xs ${
                 hasWarning
                   ? 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                  : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                  : isPartial
+                    ? 'bg-slate-500/10 text-slate-700 dark:text-slate-300'
+                    : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
               }`}
             >
               {hasWarning ? (
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              ) : testing ? (
+                <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-sky-500" />
+              ) : report.partial ? (
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
               ) : (
                 <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               )}
@@ -240,7 +247,11 @@ export function DnsLeakView({
                       ? 'Resolver country differs from your current IP location.'
                       : multiCountry
                         ? 'Resolvers span multiple countries.'
-                        : 'Resolvers are consistent with no EDNS subnet leak.'}
+                        : testing
+                          ? `Partial results (${report.probesSucceeded}/${report.probesSent} probes responded)...`
+                          : report.partial
+                            ? `Partial check (${report.probesSucceeded}/${report.probesSent} probes responded) — some probes timed out.`
+                            : 'Resolvers are consistent with no EDNS subnet leak.'}
                 </div>
               </div>
             </div>

@@ -188,7 +188,12 @@ export function escapeHtml(value: string): string {
 
 export function renderSsrShell(data: IpLookupResult): string {
   const locationParts = [...new Set([data.city, data.region, data.country].filter(Boolean))];
-  const locationLine = locationParts.length > 0 ? locationParts.join(', ') : 'Unknown location';
+  const locationLine =
+    locationParts.length > 0
+      ? locationParts.join(', ')
+      : data.latitude == null || data.longitude == null
+        ? 'Locating...'
+        : 'Unknown location';
   const ispText = data.isp || data.org || '—';
   const asnText = data.asn ? `AS${data.asn}` : '—';
   const coordsText =
@@ -355,45 +360,50 @@ function continentCodeToName(code: string | null): string | null {
   return CONTINENT_NAMES[upper] ?? code;
 }
 
-function lookupFromCloudflareCf(request: Request): IpLookupResult | null {
+function lookupFromCloudflareCf(
+  request: Request,
+  requireCoordinates = true,
+): IpLookupResult | null {
   const cf = request.cf as Record<string, unknown> | undefined;
   const clientIp =
     request.headers.get('cf-connecting-ip') ??
     request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
     '';
 
-  if (!cf || !clientIp || isLocalOrPrivateIp(clientIp)) {
+  if (!clientIp || isLocalOrPrivateIp(clientIp)) {
     return null;
   }
 
-  const lat = cf.latitude != null ? Number(cf.latitude) : null;
-  const lon = cf.longitude != null ? Number(cf.longitude) : null;
+  const rawLat = cf?.latitude != null ? Number(cf.latitude) : null;
+  const rawLon = cf?.longitude != null ? Number(cf.longitude) : null;
+  const hasValidCoords =
+    rawLat != null && rawLon != null && !Number.isNaN(rawLat) && !Number.isNaN(rawLon);
 
-  if (lat == null || lon == null || Number.isNaN(lat) || Number.isNaN(lon)) {
+  if (requireCoordinates && (!cf || !hasValidCoords)) {
     return null;
   }
 
-  const countryCode = typeof cf.country === 'string' ? cf.country.toUpperCase() : null;
-  const continentCode = typeof cf.continent === 'string' ? cf.continent.toUpperCase() : null;
+  const countryCode = typeof cf?.country === 'string' ? cf.country.toUpperCase() : null;
+  const continentCode = typeof cf?.continent === 'string' ? cf.continent.toUpperCase() : null;
 
   return {
     ip: clientIp,
     query: clientIp,
     type: clientIp.includes(':') ? 'IPv6' : 'IPv4',
     isSelf: true,
-    city: typeof cf.city === 'string' ? cf.city : null,
-    region: typeof cf.region === 'string' ? cf.region : null,
-    regionCode: typeof cf.regionCode === 'string' ? cf.regionCode : null,
+    city: typeof cf?.city === 'string' ? cf.city : null,
+    region: typeof cf?.region === 'string' ? cf.region : null,
+    regionCode: typeof cf?.regionCode === 'string' ? cf.regionCode : null,
     country: countryCodeToName(countryCode),
     countryCode,
     continent: continentCodeToName(continentCode),
-    postal: typeof cf.postalCode === 'string' ? cf.postalCode : null,
-    latitude: lat,
-    longitude: lon,
-    timezone: typeof cf.timezone === 'string' ? cf.timezone : null,
-    asn: typeof cf.asn === 'number' ? cf.asn : null,
-    org: typeof cf.asOrganization === 'string' ? cf.asOrganization : null,
-    isp: typeof cf.asOrganization === 'string' ? cf.asOrganization : null,
+    postal: typeof cf?.postalCode === 'string' ? cf.postalCode : null,
+    latitude: hasValidCoords ? rawLat : null,
+    longitude: hasValidCoords ? rawLon : null,
+    timezone: typeof cf?.timezone === 'string' ? cf.timezone : null,
+    asn: typeof cf?.asn === 'number' ? cf.asn : null,
+    org: typeof cf?.asOrganization === 'string' ? cf.asOrganization : null,
+    isp: typeof cf?.asOrganization === 'string' ? cf.asOrganization : null,
     source: 'cloudflare-edge',
   };
 }
@@ -843,9 +853,10 @@ export default {
         return handleLookup(request, q, env, ctx);
       }
 
-      // Omit conditional headers (If-None-Match / If-Modified-Since) so ASSETS never returns 304 for personalized HTML
+      // Omit conditional headers (If-None-Match / If-Modified-Since) so ASSETS never returns 304 for personalized HTML.
+      // Always SSR the visitor's IP even if Cloudflare lacks lat/lon coordinates; the client will backfill geo.
       const htmlRes = await env.ASSETS.fetch(new Request(new URL('/', request.url)));
-      const cfBootstrap = !url.searchParams.get('q') ? lookupFromCloudflareCf(request) : null;
+      const cfBootstrap = !url.searchParams.get('q') ? lookupFromCloudflareCf(request, false) : null;
       const contentType = htmlRes.headers.get('content-type') ?? '';
       if (!cfBootstrap || !contentType.includes('text/html')) {
         return htmlRes;

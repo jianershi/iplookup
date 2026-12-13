@@ -15,8 +15,31 @@ export interface DnsLeakReport {
   resolvers: DnsResolverInfo[];
   ednsSubnet: { ip: string; geo: string } | null;
   probesSent: number;
+  probesSucceeded: number;
+  partial: boolean;
   source: 'edns.ip-api.com' | 'bash.ws';
   testedAt: number;
+}
+
+const DNS_PROBE_TIMEOUT_MS = 4500;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  parentSignal?: AbortSignal,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timeout);
+    parentSignal?.removeEventListener('abort', onParentAbort);
+  }
 }
 
 function randomHex(byteLength: number): string {
@@ -118,6 +141,7 @@ interface EdnsResponse {
 
 async function runEdnsIpApiTest(
   probes: number,
+  timeoutMs: number,
   signal?: AbortSignal,
   onProgress?: (partial: DnsLeakReport) => void,
 ): Promise<DnsLeakReport | null> {
@@ -130,7 +154,9 @@ async function runEdnsIpApiTest(
       .map((r) => ({ ...r }))
       .sort((a, b) => b.hits - a.hits),
     ednsSubnet,
-    probesSent: completed,
+    probesSent: probes,
+    probesSucceeded: completed,
+    partial: completed < probes,
     source: 'edns.ip-api.com',
     testedAt: Date.now(),
   });
@@ -139,10 +165,12 @@ async function runEdnsIpApiTest(
     // edns.ip-api.com requires a 32-character lowercase alphanumeric subdomain
     const subdomain = randomHex(16);
     try {
-      const res = await fetch(`https://${subdomain}.edns.ip-api.com/json`, {
-        cache: 'no-store',
+      const res = await fetchWithTimeout(
+        `https://${subdomain}.edns.ip-api.com/json`,
+        { cache: 'no-store' },
+        timeoutMs,
         signal,
-      });
+      );
       if (!res.ok) return;
       const item = (await res.json()) as EdnsResponse;
       if (!item?.dns?.ip) return;
@@ -164,19 +192,19 @@ async function runEdnsIpApiTest(
         };
       }
       // Stream partial results immediately as the first probe resolves
-      onProgress?.(buildReport());
+      if (!signal?.aborted) {
+        onProgress?.(buildReport());
+      }
     } catch (err) {
-      if ((err as Error).name === 'AbortError') throw err;
+      // Only propagate caller-initiated aborts; per-probe timeouts settle gracefully as partial results
+      if (signal?.aborted && (err as Error).name === 'AbortError') throw err;
     }
   });
 
   await Promise.all(requests);
   if (byIp.size === 0) return null;
 
-  return {
-    ...buildReport(),
-    probesSent: probes,
-  };
+  return buildReport();
 }
 
 interface BashWsEntry {
@@ -189,25 +217,44 @@ interface BashWsEntry {
 
 async function runBashWsFallback(
   probes: number,
+  timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<DnsLeakReport | null> {
   const testId = String(Math.floor(1_000_000 + Math.random() * 8_999_999));
 
-  // Trigger randomized DNS queries against bash.ws authoritative nameserver
-  await Promise.all(
-    Array.from({ length: probes }, (_, idx) =>
-      fetch(`https://${idx + 1}.${testId}.bash.ws/`, {
-        mode: 'no-cors',
-        cache: 'no-store',
-        signal,
-      }).catch(() => undefined),
-    ),
+  // Trigger randomized DNS queries against bash.ws authoritative nameserver with per-probe deadline
+  const probeResults = await Promise.all(
+    Array.from({ length: probes }, async (_, idx) => {
+      try {
+        await fetchWithTimeout(
+          `https://${idx + 1}.${testId}.bash.ws/`,
+          { mode: 'no-cors', cache: 'no-store' },
+          timeoutMs,
+          signal,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    }),
   );
 
-  const res = await fetch(`https://bash.ws/dnsleak/test/${testId}?json`, {
-    cache: 'no-store',
-    signal,
-  });
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(
+      `https://bash.ws/dnsleak/test/${testId}?json`,
+      { cache: 'no-store' },
+      timeoutMs,
+      signal,
+    );
+  } catch (err) {
+    if (signal?.aborted && (err as Error).name === 'AbortError') throw err;
+    return null;
+  }
   if (!res.ok) return null;
 
   const data = (await res.json()) as BashWsEntry[] | { error?: string };
@@ -230,10 +277,13 @@ async function runBashWsFallback(
 
   if (byIp.size === 0) return null;
 
+  const probesSucceeded = probeResults.filter(Boolean).length;
   return {
     resolvers: [...byIp.values()],
     ednsSubnet: null,
     probesSent: probes,
+    probesSucceeded,
+    partial: probesSucceeded < probes,
     source: 'bash.ws',
     testedAt: Date.now(),
   };
@@ -242,20 +292,22 @@ async function runBashWsFallback(
 /**
  * Runs a free browser-based DNS leak test by querying multiple randomized subdomains.
  * Uses edns.ip-api.com first (valid wildcard TLS + CORS + EDNS subnet detection) and falls back to bash.ws.
+ * Each probe has a bounded timeout so a single stalled request cannot hang the test indefinitely.
  */
 export async function runDnsLeakTest(
   signal?: AbortSignal,
   onProgress?: (partial: DnsLeakReport) => void,
+  timeoutMs = DNS_PROBE_TIMEOUT_MS,
 ): Promise<DnsLeakReport> {
   const probes = 4;
-  const primary = await runEdnsIpApiTest(probes, signal, onProgress);
+  const primary = await runEdnsIpApiTest(probes, timeoutMs, signal, onProgress);
   if (primary) return primary;
 
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  const fallback = await runBashWsFallback(probes, signal);
+  const fallback = await runBashWsFallback(probes, timeoutMs, signal);
   if (fallback) return fallback;
 
   throw new Error(

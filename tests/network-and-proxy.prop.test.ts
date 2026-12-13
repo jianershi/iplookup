@@ -477,6 +477,8 @@ describe('Bug #9: Streaming DNS leak test monotonicity, deduplication, and sorti
           const ips = finalReport.resolvers.map((r) => r.ip);
           expect(new Set(ips).size).toBe(ips.length);
           expect(finalReport.resolvers.reduce((s, r) => s + r.hits, 0)).toBe(validCount);
+          expect(finalReport.probesSucceeded).toBe(validCount);
+          expect(finalReport.partial).toBe(validCount < finalReport.probesSent);
           for (let i = 1; i < finalReport.resolvers.length; i += 1) {
             expect(finalReport.resolvers[i - 1].hits).toBeGreaterThanOrEqual(
               finalReport.resolvers[i].hits,
@@ -485,6 +487,49 @@ describe('Bug #9: Streaming DNS leak test monotonicity, deduplication, and sorti
         },
       ),
       { numRuns: 30 },
+    );
+  });
+
+  it('Bug #15: settles promptly within timeout when 1..3 DNS probes stall indefinitely and marks result as partial', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        publicIpv4Arb,
+        fc.integer({ min: 1, max: 3 }),
+        async (resolverIp, fastCount) => {
+          let idx = 0;
+          vi.stubGlobal(
+            'fetch',
+            vi.fn((_input: string | URL, init?: RequestInit) => {
+              const myIdx = idx++;
+              if (myIdx < fastCount) {
+                return Promise.resolve(
+                  new Response(
+                    JSON.stringify({ dns: { ip: resolverIp, geo: 'Japan - Cloudflare, Inc.' } }),
+                    { status: 200 },
+                  ),
+                );
+              }
+              // Stalled probe that only terminates when the per-probe deadline aborts its signal
+              return new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener(
+                  'abort',
+                  () => reject(new DOMException('Aborted', 'AbortError')),
+                  { once: true },
+                );
+              });
+            }),
+          );
+
+          const report = await runDnsLeakTest(undefined, undefined, 25);
+          expect(report.probesSent).toBe(4);
+          expect(report.probesSucceeded).toBe(fastCount);
+          expect(report.partial).toBe(true);
+          expect(report.resolvers).toHaveLength(1);
+          expect(report.resolvers[0].ip).toBe(resolverIp);
+          expect(report.resolvers[0].hits).toBe(fastCount);
+        },
+      ),
+      { numRuns: 10 },
     );
   });
 });

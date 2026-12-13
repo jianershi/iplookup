@@ -218,6 +218,61 @@ describe('Bugs #4 & #5: Personalized Worker HTML never 304-caches, never 307-loo
     );
   });
 
+  it('Bug #14: still SSRs selectable IP with no-store when request.cf is missing lat/lon coordinates', async () => {
+    vi.stubGlobal('HTMLRewriter', MockHtmlRewriter);
+
+    await fc.assert(
+      fc.asyncProperty(
+        publicIpv4Arb,
+        fc.option(fc.constantFrom('JP', 'US', 'DE'), { nil: undefined }),
+        fc.boolean(),
+        async (clientIp, country, includeCfObject) => {
+          const env: Env = {
+            ASSETS: {
+              fetch: vi.fn(async () =>
+                new Response(
+                  '<!doctype html><html><head><link rel="stylesheet" href="/assets/index-test.css"></head><body><div id="root"></div></body></html>',
+                  {
+                    status: 200,
+                    headers: {
+                      'content-type': 'text/html; charset=utf-8',
+                      etag: '"static-etag"',
+                    },
+                  },
+                ),
+              ),
+            } as unknown as Fetcher,
+          };
+
+          const req = new Request('https://example.test/', {
+            headers: {
+              accept: 'text/html',
+              'user-agent': 'Mozilla/5.0 (iPhone)',
+              'cf-connecting-ip': clientIp,
+            },
+          });
+          if (includeCfObject) {
+            Object.defineProperty(req, 'cf', {
+              value: { country, asn: 13335, asOrganization: 'Cloudflare' },
+            });
+          }
+
+          const res = await worker.fetch(req, env, makeMockCtx());
+          expect(res.status).toBe(200);
+          expect(res.headers.get('etag')).toBeNull();
+          expect(res.headers.get('cache-control')).toContain('no-store');
+
+          const html = await res.text();
+          expect(html).toContain(`<strong>${clientIp}</strong>`);
+          expect(html).toContain('window.__INITIAL_LOOKUP__=');
+          expect(html).toContain('"latitude":null');
+          expect(html).toContain('"longitude":null');
+        },
+      ),
+      { numRuns: 20 },
+    );
+  });
+
   it('escapes arbitrary HTML/script injection payloads in escapeHtml and renderSsrShell', () => {
     const xssStrings = fc.oneof(
       fc.string(),

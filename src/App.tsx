@@ -449,13 +449,17 @@ export default function App() {
     return () => dnsAbortRef.current?.abort();
   }, []);
 
-  // Initial load (skip fetch if Worker already inlined request.cf bootstrap) and browser back/forward
+  // Initial load (backfill geolocation if Worker SSR only had IP without coordinates) and browser back/forward
   useEffect(() => {
     const initialTarget = getTargetFromLocation();
     if (initialTarget) {
       setInputValue(initialTarget);
       void performLookup(initialTarget, false);
-    } else if (!initialBootstrap) {
+    } else if (
+      !initialBootstrap ||
+      initialBootstrap.latitude == null ||
+      initialBootstrap.longitude == null
+    ) {
       void performLookup('', false);
     }
 
@@ -666,7 +670,9 @@ export default function App() {
         <MapCanvas
           latitude={result?.latitude ?? null}
           longitude={result?.longitude ?? null}
-          mapStyle={loading && !result ? null : mapStyle}
+          mapStyle={
+            loading && (result?.latitude == null || result?.longitude == null) ? null : mapStyle
+          }
           recenterSignal={recenterSignal}
           mobileBottomInset={sheetHeight}
           isDraggingSheet={isDraggingSheet}
