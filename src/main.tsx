@@ -8,11 +8,19 @@ function mountApp() {
   createRoot(rootEl).render(<App />);
 }
 
-// Keep the Worker preview readable until the app can take over. On a failed
-// stylesheet download the preview still shows the IP and a working refresh link.
+// Keep the Worker preview readable until the app stylesheet finishes loading.
+// On a failed stylesheet download the preview still shows the IP and a working refresh link.
 const appCss = document.querySelector<HTMLLinkElement>('link[data-css-pending]');
 if (appCss) {
-  appCss.addEventListener('load', mountApp, { once: true });
+  appCss.addEventListener(
+    'load',
+    () => {
+      appCss.media = 'all';
+      appCss.removeAttribute('data-css-pending');
+      mountApp();
+    },
+    { once: true },
+  );
 } else {
   mountApp();
 }

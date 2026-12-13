@@ -208,9 +208,10 @@ describe('Bugs #4 & #5: Personalized Worker HTML never 304-caches, never 307-loo
           const html = await res.text();
           expect(html).toContain('window.__INITIAL_LOOKUP__=');
           expect(html).toContain(`<strong>${clientIp}</strong>`);
+          expect(html).toContain('media="print"');
           expect(html).toContain('data-css-pending=""');
-          expect(html).toContain('disabled=""');
-          expect(html).toContain('css.disabled = false');
+          expect(html).toContain("this.media='all'");
+          expect(html).not.toContain('requestAnimationFrame');
         },
       ),
       { numRuns: 25 },

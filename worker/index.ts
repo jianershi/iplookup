@@ -888,27 +888,19 @@ export default {
             );
           },
         })
-        // WebKit can postpone the first paint of a small document while CSS
-        // is pending. Give the self-contained IP card one frame before loading it.
+        // Load the app stylesheet without blocking first paint of the self-contained IP card,
+        // while keeping high fetch priority so slow pipes don't starve it behind media="print".
         .on('link[rel="stylesheet"][href^="/assets/"]', {
           element(el) {
-            el.setAttribute('disabled', '');
+            el.setAttribute('media', 'print');
+            el.setAttribute('fetchpriority', 'high');
             el.setAttribute('data-css-pending', '');
+            el.setAttribute('onload', "this.media='all';this.removeAttribute('data-css-pending')");
           },
         })
         .on('#root', {
           element(el) {
             el.setInnerContent(ssrShell, { html: true });
-            el.after(
-              `<script>requestAnimationFrame(() => requestAnimationFrame(() => {
-                const css = document.querySelector('link[data-css-pending]');
-                if (css) {
-                  css.addEventListener('load', () => css.removeAttribute('data-css-pending'), { once: true });
-                  css.disabled = false;
-                }
-              }));</script>`,
-              { html: true },
-            );
           },
         })
         .transform(new Response(htmlRes.body, { status: htmlRes.status, headers }));

@@ -154,18 +154,18 @@ export function MapCanvas({
     };
   }, []);
 
-  // Use full style swaps for reliable WebGL updates on iOS Safari.
-  useEffect(() => {
-    if (mapStyle) mapRef.current?.setStyle(mapStyle, { diff: false });
-  }, [mapStyle]);
-
-  // Update pin and camera when coordinates change (instant jump on very first position, smooth flyTo thereafter)
+  // Update pin and camera BEFORE attaching the style so initial vector tiles match the padded viewport
   useEffect(() => {
     const map = mapRef.current;
     if (!map || latitude == null || longitude == null) return;
     const animate = hasPositionedInitialRef.current;
     updateMarkerAndCamera(map, latitude, longitude, animate);
   }, [latitude, longitude, recenterSignal]);
+
+  // Use full style swaps for reliable WebGL updates on iOS Safari.
+  useEffect(() => {
+    if (mapStyle) mapRef.current?.setStyle(mapStyle, { diff: false });
+  }, [mapStyle]);
 
   // Smoothly re-center pin in the visible mobile map window whenever sheet detent height changes
   useEffect(() => {
